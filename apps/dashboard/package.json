@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "dependencies": {
+    "@agent-relay/daemon": "workspace:*",
     "@agent-relay/core": "workspace:*",
     "@agent-relay/git-manager": "workspace:*",
     "@agent-relay/persistence": "workspace:*",

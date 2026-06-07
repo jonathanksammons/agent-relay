@@ -262,6 +262,55 @@ export const MIGRATIONS: Migration[] = [
     CREATE INDEX idx_usage_provider ON provider_usage_snapshots(provider, updated_at);
     `,
   },
+  {
+    id: 2,
+    name: "daemon_runtime",
+    up: `
+    CREATE TABLE daemon_instances (
+      id TEXT PRIMARY KEY,
+      pid INTEGER NOT NULL,
+      host TEXT NOT NULL,
+      port INTEGER NOT NULL,
+      token_hash TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      heartbeat_at TEXT NOT NULL,
+      status TEXT NOT NULL
+    );
+
+    CREATE TABLE repository_locks (
+      id TEXT PRIMARY KEY,
+      repo_path TEXT NOT NULL UNIQUE,
+      run_id TEXT NOT NULL,
+      daemon_id TEXT NOT NULL,
+      pid INTEGER NOT NULL,
+      heartbeat_at TEXT NOT NULL,
+      stale_after_ms INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE run_leases (
+      run_id TEXT PRIMARY KEY,
+      daemon_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      heartbeat_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE run_operations (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      operation_type TEXT NOT NULL,
+      status TEXT NOT NULL,
+      started_at TEXT,
+      completed_at TEXT,
+      detail TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX idx_repo_locks_repo ON repository_locks(repo_path);
+    CREATE INDEX idx_run_operations_run ON run_operations(run_id);
+    `,
+  },
 ];
 
 export function runMigrations(db: Db): { applied: number[]; current: number } {

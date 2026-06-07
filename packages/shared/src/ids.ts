@@ -17,7 +17,10 @@ export type IdPrefix =
   | "dec"
   | "art"
   | "msg"
-  | "proj";
+  | "proj"
+  | "daemon"
+  | "lock"
+  | "op";
 
 /**
  * Generate a durable unique id of the form `<prefix>_<uuid>`.

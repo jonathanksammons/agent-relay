@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { Store } from "@agent-relay/persistence";
 import { defaultConfig } from "@agent-relay/core";
+import { createDaemonServer } from "@agent-relay/daemon";
 import { main } from "../src/index.js";
 import { runDoctor } from "../src/doctor.js";
 import { loadConfig, writeDefaultConfig } from "../src/config-io.js";
@@ -55,19 +56,24 @@ describe("cli", () => {
   it("pauses and cancels persisted runs", async () => {
     const dir = await tmpRepo();
     await writeDefaultConfig(dir);
+    const daemon = await createDaemonServer({ repoPath: dir, port: 0 });
     const store = Store.open(join(dir, ".agent-relay", "state.sqlite"));
     const projectId = store.upsertProject(dir, "sample");
     const run = store.createRun({ projectId, goal: "control run", config: defaultConfig() });
     store.close();
 
-    expect(await main(["pause", "--repo", dir, "--run", run.id])).toBe(0);
-    let check = Store.open(join(dir, ".agent-relay", "state.sqlite"));
-    expect(check.getRun(run.id)?.state).toBe("PAUSED");
-    check.close();
+    try {
+      expect(await main(["pause", "--repo", dir, "--run", run.id])).toBe(0);
+      let check = Store.open(join(dir, ".agent-relay", "state.sqlite"));
+      expect(check.getRun(run.id)?.state).toBe("PAUSED");
+      check.close();
 
-    expect(await main(["cancel", "--repo", dir, "--run", run.id])).toBe(0);
-    check = Store.open(join(dir, ".agent-relay", "state.sqlite"));
-    expect(check.getRun(run.id)?.state).toBe("CANCELLED");
-    check.close();
+      expect(await main(["cancel", "--repo", dir, "--run", run.id])).toBe(0);
+      check = Store.open(join(dir, ".agent-relay", "state.sqlite"));
+      expect(check.getRun(run.id)?.state).toBe("CANCELLED");
+      check.close();
+    } finally {
+      await daemon.shutdown();
+    }
   });
 });

@@ -57,13 +57,17 @@ node apps/cli/bin/agent-relay.mjs init --repo "C:\Users\name\Documents\project"
 # 2. Check your environment & providers
 node apps/cli/bin/agent-relay.mjs doctor --repo "C:\Users\name\Documents\project"
 
-# 3. Start a run
+# 3. Start the long-lived local daemon
+node apps/cli/bin/agent-relay.mjs daemon start --repo "C:\Users\name\Documents\project"
+
+# 4. Start a run through the daemon
 node apps/cli/bin/agent-relay.mjs start \
   --repo "C:\Users\name\Documents\project" \
   --goal-file goal.md
 ```
 
-Other commands: `status`, `providers`, `usage`, `config`, `audit`. Run with no args for help.
+Other commands: `status`, `providers`, `usage`, `config`, `audit`, `pause`, `resume`,
+`cancel`, and `daemon start|run|stop|status|logs`. Run with no args for help.
 
 > Tip: after `pnpm install` you can also use the linked `agent-relay` bin directly.
 
@@ -78,9 +82,16 @@ node apps/cli/bin/agent-relay.mjs dashboard \
 The dashboard provides repository and goal entry, run state, task board, acceptance
 criteria, provider usage labels, usage override controls, role-switch history,
 verification results, findings, deferred audit counts, pause/resume/cancel controls,
-and final report display. It reads the same SQLite state as the CLI.
+and final report display. Runtime operations are proxied through the daemon API;
+the dashboard does not own orchestration runs.
 
 Run control commands are also available from the CLI: `pause`, `resume`, and `cancel`.
+
+For foreground daemon mode on Windows:
+
+```bash
+node apps/cli/bin/agent-relay.mjs daemon run --repo "C:\Users\name\Documents\project"
+```
 
 ## Authentication expectations
 

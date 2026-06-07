@@ -36,6 +36,9 @@ importers:
       '@agent-relay/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@agent-relay/daemon':
+        specifier: workspace:*
+        version: link:../daemon
       '@agent-relay/dashboard':
         specifier: workspace:*
         version: link:../dashboard
@@ -87,6 +90,9 @@ importers:
       '@agent-relay/provider-codex':
         specifier: workspace:*
         version: link:../../packages/provider-codex
+      '@agent-relay/provider-fake':
+        specifier: workspace:*
+        version: link:../../packages/provider-fake
       '@agent-relay/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -99,6 +105,9 @@ importers:
       '@agent-relay/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@agent-relay/daemon':
+        specifier: workspace:*
+        version: link:../daemon
       '@agent-relay/git-manager':
         specifier: workspace:*
         version: link:../../packages/git-manager

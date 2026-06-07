@@ -15,6 +15,7 @@
     "@agent-relay/protocol": "workspace:*",
     "@agent-relay/shared": "workspace:*",
     "@agent-relay/dashboard": "workspace:*",
+    "@agent-relay/daemon": "workspace:*",
     "yaml": "^2.6.1"
   }
 }

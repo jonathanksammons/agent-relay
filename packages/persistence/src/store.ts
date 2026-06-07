@@ -70,6 +70,28 @@ export interface AgentEventRecord {
   createdAt: string;
 }
 
+export interface RepositoryLockRecord {
+  id: string;
+  repoPath: string;
+  runId: string;
+  daemonId: string;
+  pid: number;
+  heartbeatAt: string;
+  staleAfterMs: number;
+  createdAt: string;
+}
+
+export interface RunOperationRecord {
+  id: string;
+  runId: string;
+  operationType: string;
+  status: "never_started" | "started_unknown" | "completed" | "reconciled";
+  startedAt: string | null;
+  completedAt: string | null;
+  detail: string | null;
+  createdAt: string;
+}
+
 /**
  * The durable store. SQLite is authoritative for runtime state (spec §6).
  * Repositories are intentionally explicit rather than an ORM for auditability.
@@ -734,5 +756,179 @@ export class Store {
         nowIso(),
       ],
     );
+  }
+
+  // ---- daemon runtime ----
+  recordDaemonInstance(input: {
+    id: string;
+    pid: number;
+    host: string;
+    port: number;
+    tokenHash: string;
+    status: string;
+  }): void {
+    const ts = nowIso();
+    this.db.run(
+      `INSERT OR REPLACE INTO daemon_instances
+       (id, pid, host, port, token_hash, started_at, heartbeat_at, status)
+       VALUES (?, ?, ?, ?, ?, COALESCE((SELECT started_at FROM daemon_instances WHERE id=?), ?), ?, ?)`,
+      [input.id, input.pid, input.host, input.port, input.tokenHash, input.id, ts, ts, input.status],
+    );
+  }
+
+  updateDaemonHeartbeat(daemonId: string, status = "running"): void {
+    this.db.run("UPDATE daemon_instances SET heartbeat_at=?, status=? WHERE id=?", [
+      nowIso(),
+      status,
+      daemonId,
+    ]);
+  }
+
+  acquireRepositoryLock(input: {
+    repoPath: string;
+    runId: string;
+    daemonId: string;
+    pid: number;
+    staleAfterMs: number;
+  }): { acquired: boolean; existing?: RepositoryLockRecord; staleRecovered: boolean } {
+    const existing = this.getRepositoryLock(input.repoPath);
+    const now = Date.now();
+    if (existing) {
+      const stale = now - Date.parse(existing.heartbeatAt) > existing.staleAfterMs;
+      if (!stale && existing.daemonId !== input.daemonId) {
+        return { acquired: false, existing, staleRecovered: false };
+      }
+      if (stale) {
+        this.db.run("DELETE FROM repository_locks WHERE repo_path=?", [input.repoPath]);
+      } else if (existing.daemonId === input.daemonId && existing.runId === input.runId) {
+        this.db.run("UPDATE repository_locks SET run_id=?, heartbeat_at=?, pid=? WHERE repo_path=?", [
+          input.runId,
+          nowIso(),
+          input.pid,
+          input.repoPath,
+        ]);
+        return { acquired: true, existing: this.getRepositoryLock(input.repoPath), staleRecovered: false };
+      } else if (existing.daemonId === input.daemonId) {
+        return { acquired: false, existing, staleRecovered: false };
+      }
+    }
+    this.db.run(
+      `INSERT INTO repository_locks
+       (id, repo_path, run_id, daemon_id, pid, heartbeat_at, stale_after_ms, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        newId("lock"),
+        input.repoPath,
+        input.runId,
+        input.daemonId,
+        input.pid,
+        nowIso(),
+        input.staleAfterMs,
+        nowIso(),
+      ],
+    );
+    return { acquired: true, existing: this.getRepositoryLock(input.repoPath), staleRecovered: Boolean(existing) };
+  }
+
+  getRepositoryLock(repoPath: string): RepositoryLockRecord | undefined {
+    const r = this.db.get<Record<string, unknown>>("SELECT * FROM repository_locks WHERE repo_path=?", [repoPath]);
+    return r ? this.mapRepositoryLock(r) : undefined;
+  }
+
+  listRepositoryLocks(): RepositoryLockRecord[] {
+    return this.db
+      .all<Record<string, unknown>>("SELECT * FROM repository_locks ORDER BY created_at")
+      .map((r) => this.mapRepositoryLock(r));
+  }
+
+  heartbeatRepositoryLock(repoPath: string, daemonId: string): void {
+    this.db.run("UPDATE repository_locks SET heartbeat_at=? WHERE repo_path=? AND daemon_id=?", [
+      nowIso(),
+      repoPath,
+      daemonId,
+    ]);
+  }
+
+  releaseRepositoryLock(repoPath: string, daemonId: string): void {
+    this.db.run("DELETE FROM repository_locks WHERE repo_path=? AND daemon_id=?", [repoPath, daemonId]);
+  }
+
+  private mapRepositoryLock(r: Record<string, unknown>): RepositoryLockRecord {
+    return {
+      id: r.id as string,
+      repoPath: r.repo_path as string,
+      runId: r.run_id as string,
+      daemonId: r.daemon_id as string,
+      pid: r.pid as number,
+      heartbeatAt: r.heartbeat_at as string,
+      staleAfterMs: r.stale_after_ms as number,
+      createdAt: r.created_at as string,
+    };
+  }
+
+  upsertRunLease(runId: string, daemonId: string, status: string): void {
+    const ts = nowIso();
+    this.db.run(
+      `INSERT INTO run_leases (run_id, daemon_id, status, heartbeat_at, created_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(run_id) DO UPDATE SET daemon_id=excluded.daemon_id, status=excluded.status, heartbeat_at=excluded.heartbeat_at`,
+      [runId, daemonId, status, ts, ts],
+    );
+  }
+
+  completeRunLease(runId: string, status: string): void {
+    this.db.run("UPDATE run_leases SET status=?, heartbeat_at=? WHERE run_id=?", [
+      status,
+      nowIso(),
+      runId,
+    ]);
+  }
+
+  createRunOperation(input: {
+    runId: string;
+    operationType: string;
+    status: RunOperationRecord["status"];
+    detail?: string | null;
+  }): string {
+    const id = newId("op");
+    this.db.run(
+      `INSERT INTO run_operations (id, run_id, operation_type, status, detail, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, input.runId, input.operationType, input.status, input.detail ?? null, nowIso()],
+    );
+    return id;
+  }
+
+  markRunOperationStarted(id: string, detail?: string | null): void {
+    this.db.run("UPDATE run_operations SET status='started_unknown', started_at=?, detail=COALESCE(?, detail) WHERE id=?", [
+      nowIso(),
+      detail ?? null,
+      id,
+    ]);
+  }
+
+  markRunOperationCompleted(id: string, detail?: string | null): void {
+    this.db.run("UPDATE run_operations SET status='completed', completed_at=?, detail=COALESCE(?, detail) WHERE id=?", [
+      nowIso(),
+      detail ?? null,
+      id,
+    ]);
+  }
+
+  listRunOperations(runId: string): RunOperationRecord[] {
+    return this.db
+      .all<Record<string, unknown>>("SELECT * FROM run_operations WHERE run_id=? ORDER BY created_at, id", [
+        runId,
+      ])
+      .map((r) => ({
+        id: r.id as string,
+        runId: r.run_id as string,
+        operationType: r.operation_type as string,
+        status: r.status as RunOperationRecord["status"],
+        startedAt: (r.started_at as string) ?? null,
+        completedAt: (r.completed_at as string) ?? null,
+        detail: (r.detail as string) ?? null,
+        createdAt: r.created_at as string,
+      }));
   }
 }

@@ -1,16 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import YAML from "yaml";
-import { Store, type RunRecord } from "@agent-relay/persistence";
-import { GitManager } from "@agent-relay/git-manager";
-import { Orchestrator, RunController, canTransition, defaultConfig, isTerminal, parseConfig } from "@agent-relay/core";
-import { UsageManager } from "@agent-relay/usage-manager";
-import { createClaudeProvider } from "@agent-relay/provider-claude";
-import { createCodexProvider } from "@agent-relay/provider-codex";
-import { createLogger } from "@agent-relay/shared";
-import type { AgentId, AgentProvider, RunState } from "@agent-relay/protocol";
+import { resolve } from "node:path";
+import { DaemonClient } from "@agent-relay/daemon";
 
 export interface DashboardOptions {
   repoPath?: string;
@@ -25,71 +15,10 @@ export interface DashboardHandle {
 
 type ProviderMode = "auto" | "healthy" | "constrained" | "reserve" | "unavailable";
 
-function dbPath(repoPath: string): string {
-  return join(repoPath, ".agent-relay", "state.sqlite");
-}
-
-function configPath(repoPath: string): string {
-  return join(repoPath, ".agent-relay", "config.yaml");
-}
-
-function providers(): Map<AgentId, AgentProvider> {
-  const m = new Map<AgentId, AgentProvider>();
-  m.set("claude", createClaudeProvider());
-  m.set("codex", createCodexProvider());
-  return m;
-}
-
-async function readConfig(repoPath: string) {
-  if (!existsSync(configPath(repoPath))) return defaultConfig();
-  const text = await readFile(configPath(repoPath), "utf8");
-  return parseConfig(YAML.parse(text));
-}
-
-async function writeConfig(repoPath: string, cfg: unknown): Promise<void> {
-  await mkdir(join(repoPath, ".agent-relay"), { recursive: true });
-  await writeFile(configPath(repoPath), YAML.stringify(cfg), "utf8");
-}
-
-async function ensureConfig(repoPath: string) {
-  const cfg = await readConfig(repoPath);
-  if (!existsSync(configPath(repoPath))) await writeConfig(repoPath, cfg);
-  return cfg;
-}
-
-function latestRun(store: Store, runId?: string | null): RunRecord | undefined {
-  if (runId) return store.getRun(runId);
-  return store.listRuns(1)[0];
-}
-
-function resumeTarget(store: Store, run: RunRecord): RunState {
-  const pauseTransition = [...store.listTransitions(run.id)].reverse().find((t) => t.nextState === "PAUSED");
-  if (pauseTransition?.priorState && canTransition("PAUSED", pauseTransition.priorState)) {
-    return pauseTransition.priorState;
-  }
-  return run.currentTaskId ? "IMPLEMENTING" : "CREATED";
-}
-
-async function launchRun(repoPath: string, store: Store, runId: string): Promise<void> {
-  const cfg = await ensureConfig(repoPath);
-  const usage = new UsageManager(cfg.usage.thresholds as never);
-  usage.setManualMode("claude", cfg.usage.claude.mode);
-  usage.setManualMode("codex", cfg.usage.codex.mode);
-  const orch = new Orchestrator({
-    store,
-    providers: providers(),
-    usage,
-    git: new GitManager(repoPath),
-    config: cfg,
-    repoPath,
-    logger: createLogger({ level: "info" }),
-  });
-  await orch.run(runId);
-}
-
-function noStoreSnapshot(repoPath: string) {
+function disconnectedSnapshot(repoPath: string, error: string) {
   return {
     repoPath,
+    daemon: { connected: false, version: null, error },
     hasDatabase: false,
     runs: [],
     selectedRun: null,
@@ -111,37 +40,13 @@ export async function createDashboardSnapshot(input: {
   runId?: string | null;
 }) {
   const repoPath = resolve(input.repoPath);
-  if (!existsSync(dbPath(repoPath))) return noStoreSnapshot(repoPath);
-
-  const store = Store.open(dbPath(repoPath));
   try {
-    const runs = store.listRuns(25);
-    const selectedRun = latestRun(store, input.runId);
-    if (!selectedRun) return { ...noStoreSnapshot(repoPath), hasDatabase: true };
-    const reportDir = join(repoPath, ".agent-relay", "reports");
-    const finalPath = join(reportDir, "final-report.md");
-    const deferredPath = join(reportDir, "deferred-audit.md");
-    return {
-      repoPath,
-      hasDatabase: true,
-      runs,
-      selectedRun,
-      criteria: store.listCriteria(selectedRun.id),
-      tasks: store.listTasks(selectedRun.id),
-      transitions: store.listTransitions(selectedRun.id),
-      roleTransfers: store.listRoleTransfers(selectedRun.id),
-      verificationResults: store.listVerificationResults(selectedRun.id, 40),
-      findings: store.listFindings(selectedRun.id, 40),
-      deferredAuditItems: store.listDeferredAudit(selectedRun.id),
-      events: store.listEvents(selectedRun.id, 40),
-      usage: (["claude", "codex"] as const).map((id) => store.latestUsage(id)).filter(Boolean),
-      reports: {
-        final: existsSync(finalPath) ? await readFile(finalPath, "utf8") : null,
-        deferred: existsSync(deferredPath) ? await readFile(deferredPath, "utf8") : null,
-      },
-    };
-  } finally {
-    store.close();
+    const { client } = await DaemonClient.fromRepo(repoPath);
+    const version = await client.version();
+    const data = await client.request<Record<string, unknown>>("GET", `/v1/runs${input.runId ? `?run=${encodeURIComponent(input.runId)}` : ""}`, undefined, false);
+    return { daemon: { connected: true, version, error: null }, hasDatabase: true, ...data };
+  } catch (e) {
+    return disconnectedSnapshot(repoPath, e instanceof Error ? e.message : String(e));
   }
 }
 
@@ -175,95 +80,24 @@ async function handleStart(body: unknown): Promise<{ ok: true; runId: string }> 
   const repoPath = resolve(b.repoPath ?? "");
   const goal = (b.goal ?? "").trim();
   if (!repoPath || !goal) throw new Error("repoPath and goal are required");
-  const git = new GitManager(repoPath);
-  if (!(await git.isRepository())) throw new Error("target is not a Git repository");
-  const cfg = await ensureConfig(repoPath);
-  const store = Store.open(dbPath(repoPath));
-  try {
-    const projectId = store.upsertProject(repoPath, repoPath.split(/[\\/]/).pop() ?? "project");
-    const run = store.createRun({ projectId, goal, config: cfg });
-    void (async () => {
-      try {
-        await launchRun(repoPath, store, run.id);
-      } catch (e) {
-        const current = store.getRun(run.id);
-        if (current && !isTerminal(current.state)) {
-          new RunController(store).transition(run.id, "FAILED", {
-            reason: `dashboard run failed: ${e instanceof Error ? e.message : String(e)}`,
-          });
-        }
-      } finally {
-        store.close();
-      }
-    })();
-    return { ok: true, runId: run.id };
-  } catch (e) {
-    store.close();
-    throw e;
-  }
+  const { client } = await DaemonClient.fromRepo(repoPath);
+  return client.request("POST", "/v1/runs", { repoPath, goal });
 }
 
 async function control(body: unknown, action: "pause" | "resume" | "cancel"): Promise<{ ok: true; runId: string; state: string }> {
   const b = body as { repoPath?: string; runId?: string };
   const repoPath = resolve(b.repoPath ?? "");
-  if (!repoPath || !existsSync(dbPath(repoPath))) throw new Error("repository database not found");
-  const store = Store.open(dbPath(repoPath));
-  let storeOwnedByBackgroundRun = false;
-  try {
-    const run = latestRun(store, b.runId);
-    if (!run) throw new Error("run not found");
-    const rc = new RunController(store);
-    if (action === "pause") {
-      if (!isTerminal(run.state) && run.state !== "PAUSED") {
-        rc.transition(run.id, "PAUSED", {
-          reason: "paused from dashboard",
-          activeAgent: run.activeAgent,
-          activeRole: run.activeRole,
-          taskId: run.currentTaskId,
-        });
-      }
-    } else if (action === "cancel") {
-      if (!isTerminal(run.state)) {
-        rc.transition(run.id, "CANCELLED", {
-          reason: "cancelled from dashboard",
-          activeAgent: run.activeAgent,
-          activeRole: run.activeRole,
-          taskId: run.currentTaskId,
-        });
-      }
-    } else if (run.state === "PAUSED") {
-      rc.transition(run.id, resumeTarget(store, run), {
-        reason: "resumed from dashboard",
-        activeAgent: run.activeAgent,
-        activeRole: run.activeRole,
-        taskId: run.currentTaskId,
-      });
-      storeOwnedByBackgroundRun = true;
-      void (async () => {
-        try {
-          await launchRun(repoPath, store, run.id);
-        } finally {
-          store.close();
-        }
-      })();
-      return { ok: true, runId: run.id, state: store.getRun(run.id)?.state ?? run.state };
-    }
-    return { ok: true, runId: run.id, state: store.getRun(run.id)?.state ?? run.state };
-  } catch (e) {
-    throw e;
-  } finally {
-    if (!storeOwnedByBackgroundRun) store.close();
-  }
+  if (!repoPath || !b.runId) throw new Error("repoPath and runId are required");
+  const { client } = await DaemonClient.fromRepo(repoPath);
+  return client.request("POST", `/v1/runs/${encodeURIComponent(b.runId)}/${action}`, {});
 }
 
 async function handleUsageOverride(body: unknown): Promise<{ ok: true }> {
   const b = body as { repoPath?: string; provider?: "claude" | "codex"; mode?: ProviderMode };
   const repoPath = resolve(b.repoPath ?? "");
   if (!repoPath || !b.provider || !b.mode) throw new Error("repoPath, provider, and mode are required");
-  const cfg = await ensureConfig(repoPath);
-  cfg.usage[b.provider].mode = b.mode;
-  await writeConfig(repoPath, cfg);
-  return { ok: true };
+  const { client } = await DaemonClient.fromRepo(repoPath);
+  return client.request("POST", "/v1/providers/usage-override", { provider: b.provider, mode: b.mode });
 }
 
 export function createDashboardServer(options: DashboardOptions = {}): Server {
@@ -392,8 +226,9 @@ async function load(){
   const run = q("run").value || selectedRun || "";
   const res = await fetch('/api/snapshot?repo='+encodeURIComponent(repo)+'&run='+encodeURIComponent(run));
   const s = await res.json();
+  q("message").textContent = s.daemon?.connected ? ('Daemon connected ' + (s.daemon.version?.version || '')) : ('Daemon unavailable: ' + (s.daemon?.error || 'not connected'));
   selectedRun = s.selectedRun?.id || null;
-  q("state").textContent = s.selectedRun ? s.selectedRun.state : 'idle';
+  q("state").textContent = s.daemon?.connected ? (s.selectedRun ? s.selectedRun.state : 'daemon connected') : 'daemon disconnected';
   q("currentTask").textContent = s.selectedRun?.currentTaskId || '-';
   q("agentRole").textContent = s.selectedRun ? ((s.selectedRun.activeAgent || '-') + ' / ' + (s.selectedRun.activeRole || '-')) : '-';
   q("deferredCount").textContent = s.deferredAuditItems.length;

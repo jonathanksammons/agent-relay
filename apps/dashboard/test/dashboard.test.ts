@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Store } from "@agent-relay/persistence";
 import { defaultConfig } from "@agent-relay/core";
 import { nowIso } from "@agent-relay/shared";
+import { createDaemonServer } from "@agent-relay/daemon";
 import { createDashboardSnapshot } from "../src/server.js";
 
 describe("dashboard snapshot", () => {
@@ -47,15 +48,27 @@ describe("dashboard snapshot", () => {
         warning: "usage warning",
         updatedAt: nowIso(),
       });
+      store.applyTransition({
+        runId: run.id,
+        priorState: "CREATED",
+        nextState: "PAUSED",
+        reason: "dashboard read-only fixture",
+      });
     } finally {
       store.close();
     }
 
-    const snapshot = await createDashboardSnapshot({ repoPath: dir });
-    expect(snapshot.hasDatabase).toBe(true);
-    expect(snapshot.selectedRun?.goal).toBe("ship dashboard");
-    expect(snapshot.criteria).toHaveLength(1);
-    expect(snapshot.tasks[0]?.taskId).toBe("task-1");
-    expect(snapshot.usage[0]?.provider).toBe("claude");
+    const daemon = await createDaemonServer({ repoPath: dir, port: 0 });
+    try {
+      const snapshot = await createDashboardSnapshot({ repoPath: dir });
+      expect(snapshot.daemon.connected).toBe(true);
+      expect(snapshot.hasDatabase).toBe(true);
+      expect(snapshot.selectedRun?.goal).toBe("ship dashboard");
+      expect(snapshot.criteria).toHaveLength(1);
+      expect(snapshot.tasks[0]?.taskId).toBe("task-1");
+      expect(snapshot.usage[0]?.provider).toBe("claude");
+    } finally {
+      await daemon.shutdown();
+    }
   });
 });

@@ -24,8 +24,8 @@ packages/
   provider-fake     deterministic scriptable adapter for tests
 apps/
   cli               command surface (init/doctor/start/status/pause/resume/cancel/providers/usage/config/audit/dashboard)
-  daemon            (scaffold) long-running supervisor around the tested core
-  dashboard         local HTTP dashboard backed by SQLite state and orchestrator controls
+  daemon            long-lived localhost HTTP IPC runtime owner for active runs
+  dashboard         local HTTP dashboard backed by daemon API state and controls
 ```
 
 ## Phases
@@ -40,7 +40,8 @@ apps/
 - **Phase 4 — UI (DONE for MVP):** CLI run control + audit implemented. Local web dashboard
   implemented with repository/goal entry, run state, task board, acceptance criteria, usage
   labels and overrides, role-switch history, verification/finding/deferred-audit views, final
-  report display, and pause/resume/cancel controls. Daemon supervisor scaffolded.
+  report display, and pause/resume/cancel controls. Long-lived local daemon implemented with
+  localhost IPC, token auth, PID/runtime files, repository locks, leases, and restart recovery.
 - **Phase 5 — Validation/docs (DONE for core):** end-to-end fake-provider run, documentation,
   Windows verification.
 
@@ -48,8 +49,8 @@ apps/
 
 - The web **dashboard** is intentionally lightweight local HTTP/HTML, not a large front-end
   application or packaged desktop shell.
-- The **daemon** auto-resume supervisor is scaffolded around the tested Orchestrator; the
-  Orchestrator itself (the hard part) is implemented and covered by the E2E test.
+- The **daemon** is a local per-repository process, not an installed Windows Service or tray app.
+  `daemon run` is the reliable foreground mode; `daemon start` launches a detached local process.
 - Real Claude/Codex adapters are implemented against a documented non-interactive contract and
   tested with mocked processes; they are not validated against live paid CLIs in CI. CLI flags
   are isolated in each adapter and overridable via env.

@@ -34,9 +34,10 @@ adapters. The core never branches on which model is in use.
 5. **Adapters** — `provider-cli` (shared base + injectable spawner), `provider-claude`,
    `provider-codex`, `provider-fake`.
 
-6. **Apps** — `cli` (run/start/status/provider/config/audit/control commands),
-   `daemon` (resume supervisor scaffold), and `dashboard` (local HTTP UI backed by
-   the same SQLite state and orchestrator controls).
+6. **Apps** — `daemon` (long-lived localhost HTTP IPC owner for active runs,
+   repository locks, leases, recovery, provider health/usage, and shutdown),
+   `cli` (daemon client plus doctor/config/audit/provider commands), and
+   `dashboard` (local HTTP UI that proxies runtime operations through the daemon).
 
 ## Data flow for a task
 

@@ -47,7 +47,7 @@
       "status": "in_progress",
       "tasks": [
         { "id": "p4-cli", "title": "CLI command surface (init/doctor/start/status/pause/resume/cancel/providers/usage/config/audit/dashboard)", "status": "done" },
-        { "id": "p4-daemon", "title": "daemon supervisor that resumes non-terminal runs", "status": "partial" },
+        { "id": "p4-daemon", "title": "long-lived localhost daemon with IPC, token auth, repository locks, leases, and recovery", "status": "done" },
         { "id": "p4-dashboard", "title": "local web dashboard", "status": "done" }
       ]
     },
@@ -62,10 +62,10 @@
       ]
     }
   ],
-  "testStatus": { "files": 13, "tests": 70, "passing": 70, "typecheck": "clean" },
+  "testStatus": { "files": 14, "tests": 75, "passing": 75, "typecheck": "clean" },
   "knownIssues": [
     "Real Claude/Codex adapters implement a documented non-interactive contract and are exercised via mocked spawners; they are not validated against live paid CLIs in CI. CLI flags are isolated per adapter and overridable via env (CLAUDE_CLI/CODEX_CLI/*_ARGS).",
     "Dashboard is a lightweight local HTTP/HTML UI, not a packaged desktop shell or large front-end application.",
-    "Daemon supervisor resumes runs from the last durable state but is not yet a long-lived background service with IPC."
+    "Daemon is a local per-repository process with foreground and detached modes, not an installed Windows Service or tray app."
   ]
 }

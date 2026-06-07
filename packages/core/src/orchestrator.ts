@@ -38,6 +38,7 @@ export interface OrchestratorDeps {
   config: AgentRelayConfig;
   repoPath: string;
   logger?: Logger;
+  signal?: AbortSignal;
 }
 
 interface ProviderStats {
@@ -169,6 +170,7 @@ export class Orchestrator {
         systemPrompt: system,
         workingDirectory: this.deps.repoPath,
         allowedCommands: allowed,
+        signal: this.deps.signal,
         onEvent: (type, message) =>
           this.deps.store.appendEvent({ executionId: execId, runId, type, ...(message ? { message } : {}) }),
       },
@@ -198,26 +200,42 @@ export class Orchestrator {
     await mkdir(this.reportsDir(), { recursive: true });
 
     try {
+      this.throwIfCancelled();
       if (run.state === "CREATED") await this.analyze(runId);
+      this.throwIfCancelled();
       if (this.rc.get(runId).state === "ANALYZING") {
         if (this.deps.store.listCriteria(runId).length === 0) {
           await this.performGoalAnalysis(runId);
         }
         await this.plan(runId);
       }
+      this.throwIfCancelled();
       if (this.rc.get(runId).state === "PLANNING" && this.deps.store.listTasks(runId).length === 0) {
         await this.performPlanning(runId);
       }
+      this.throwIfCancelled();
       await this.workTasks(runId);
+      this.throwIfCancelled();
       await this.finalize(runId);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       this.log.error("orchestrator_error", { runId, message: msg });
       const cur = this.rc.get(runId);
+      if (this.deps.signal?.aborted) {
+        const requested = this.deps.signal.reason === "pause" ? "PAUSED" : "CANCELLED";
+        if (!["FAILED", "CANCELLED", "COMPLETED", "COMPLETED_WITH_DEFERRED_AUDIT"].includes(cur.state)) {
+          this.rc.transition(runId, requested, { reason: requested === "PAUSED" ? "paused by daemon" : "cancelled by daemon" });
+        }
+        return;
+      }
       if (!["FAILED", "CANCELLED", "COMPLETED", "COMPLETED_WITH_DEFERRED_AUDIT"].includes(cur.state)) {
         this.rc.transition(runId, "FAILED", { reason: `orchestrator error: ${msg}` });
       }
     }
+  }
+
+  private throwIfCancelled(): void {
+    if (this.deps.signal?.aborted) throw new Error("run cancelled");
   }
 
   private async analyze(runId: string): Promise<void> {
@@ -232,6 +250,7 @@ export class Orchestrator {
     const agent = run.activeAgent ?? this.pick("PLANNER", "medium");
     const prompt = `Analyze this development goal and produce a GoalAnalysis JSON.\n\nGOAL:\n${run.goal}`;
     const res = await this.invoke<GoalAnalysis>("PLANNER", agent, "GoalAnalysis", runId, null, prompt);
+    this.throwIfCancelled();
     if (!res.ok || !res.value) {
       this.rc.transition(runId, "BLOCKED", { reason: "goal analysis failed validation" });
       throw new Error("goal analysis failed");
@@ -254,6 +273,7 @@ export class Orchestrator {
       `Create a dependency-aware TaskBoard JSON for this goal.\n\nGOAL:\n${run.goal}\n\n` +
       `ACCEPTANCE CRITERIA:\n${criteria.map((c) => `- [${c.id}] ${c.description} (${c.verificationType})`).join("\n")}`;
     const res = await this.invoke<TaskBoard>("PLANNER", agent, "TaskBoard", runId, null, prompt);
+    this.throwIfCancelled();
     if (!res.ok || !res.value || res.value.tasks.length === 0) {
       this.rc.transition(runId, "BLOCKED", { reason: "planning failed validation" });
       throw new Error("planning failed");
@@ -402,6 +422,7 @@ export class Orchestrator {
         task.taskId,
         `Implement the current task. Return an ImplementationResult JSON.\n\n${ctx}`,
       );
+      this.throwIfCancelled();
       if (!impl.ok) {
         const attempts = this.deps.store.incrementTaskAttempts(task.taskId);
         if (attempts >= this.deps.config.limits.maximumAttemptsPerTask) {

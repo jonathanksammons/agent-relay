@@ -1,15 +1,15 @@
 import { resolve, join } from "node:path";
 import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { Store } from "@agent-relay/persistence";
+import { existsSync, mkdirSync, openSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { GitManager } from "@agent-relay/git-manager";
 import { UsageManager } from "@agent-relay/usage-manager";
-import { Orchestrator, RunController, isTerminal, canTransition } from "@agent-relay/core";
+import { isTerminal } from "@agent-relay/core";
 import { createClaudeProvider } from "@agent-relay/provider-claude";
 import { createCodexProvider } from "@agent-relay/provider-codex";
 import type { AgentProvider, AgentId } from "@agent-relay/protocol";
-import { createLogger } from "@agent-relay/shared";
 import { startDashboard } from "@agent-relay/dashboard";
+import { createDaemonServer, DaemonClient, isProcessAlive, logPath, readRuntimeInfo } from "@agent-relay/daemon";
 import { loadConfig, writeDefaultConfig } from "./config-io.js";
 import { runDoctor } from "./doctor.js";
 
@@ -27,6 +27,7 @@ Commands:
   resume    --repo <path> [--run <id>]     Resume a paused run
   cancel    --repo <path> [--run <id>]     Cancel a non-terminal run
   dashboard --repo <path> [--port <n>]     Start the local web dashboard
+  daemon    start|run|stop|status|logs     Manage the local daemon for a repo
   providers                               Show provider health
   usage     --repo <path>                 Show current usage estimates (labeled)
   config    --repo <path>                 Print effective configuration
@@ -50,32 +51,6 @@ function intArg(argv: string[], name: string, fallback: number): number {
   return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 
-function dbPath(repoPath: string): string {
-  return join(repoPath, ".agent-relay", "state.sqlite");
-}
-
-function latestRun(store: Store, runId?: string): ReturnType<Store["getRun"]> {
-  if (runId) return store.getRun(runId);
-  return store.listRuns(1)[0];
-}
-
-async function resumeRun(repoPath: string, store: Store, runId: string): Promise<void> {
-  const config = await loadConfig(repoPath);
-  const usage = new UsageManager(config.usage.thresholds as never);
-  usage.setManualMode("claude", config.usage.claude.mode);
-  usage.setManualMode("codex", config.usage.codex.mode);
-  const orch = new Orchestrator({
-    store,
-    providers: buildProviders(),
-    usage,
-    git: new GitManager(repoPath),
-    config,
-    repoPath,
-    logger: createLogger({ level: "info", write: (l) => process.stdout.write(l + "\n") }),
-  });
-  await orch.run(runId);
-}
-
 function buildProviders(): Map<AgentId, AgentProvider> {
   const m = new Map<AgentId, AgentProvider>();
   m.set("claude", createClaudeProvider());
@@ -88,6 +63,71 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const repoPath = resolve(arg(argv, "repo") ?? process.cwd());
 
   switch (cmd) {
+    case "daemon": {
+      const sub = argv[1];
+      const port = intArg(argv, "port", 4318);
+      if (sub === "run") {
+        const handle = await createDaemonServer({ repoPath, port });
+        console.log(`Agent Relay daemon running at http://${handle.info.host}:${handle.info.port} (pid ${handle.info.pid})`);
+        await new Promise<void>(() => undefined);
+        return 0;
+      }
+      if (sub === "start") {
+        const existing = await readRuntimeInfo(repoPath);
+        if (existing && isProcessAlive(existing.pid)) {
+          console.error(`Daemon already running (pid ${existing.pid}, http://${existing.host}:${existing.port}).`);
+          return 1;
+        }
+        await writeDefaultConfig(repoPath);
+        mkdirSync(join(repoPath, ".agent-relay", "daemon"), { recursive: true });
+        const logFd = openSync(logPath(repoPath), "a");
+        const child = spawn(process.execPath, [process.argv[1]!, "daemon", "run", "--repo", repoPath, "--port", String(port)], {
+          cwd: process.cwd(),
+          detached: true,
+          stdio: ["ignore", logFd, logFd],
+          windowsHide: true,
+        });
+        child.unref();
+        for (let i = 0; i < 30; i++) {
+          await new Promise((r) => setTimeout(r, 200));
+          const info = await readRuntimeInfo(repoPath);
+          if (info && isProcessAlive(info.pid)) {
+            console.log(`Daemon started: http://${info.host}:${info.port} (pid ${info.pid})`);
+            return 0;
+          }
+        }
+        console.error(`Daemon did not become ready. See ${logPath(repoPath)}`);
+        return 1;
+      }
+      if (sub === "status") {
+        const info = await readRuntimeInfo(repoPath);
+        if (!info || !isProcessAlive(info.pid)) {
+          console.log("Daemon is not running.");
+          return 1;
+        }
+        const { client } = await DaemonClient.fromRepo(repoPath);
+        console.log(JSON.stringify(await client.health(), null, 2));
+        return 0;
+      }
+      if (sub === "stop") {
+        const { client, info } = await DaemonClient.fromRepo(repoPath);
+        await client.request("POST", "/v1/shutdown", {});
+        console.log(`Daemon stop requested for pid ${info.pid}.`);
+        return 0;
+      }
+      if (sub === "logs") {
+        const p = logPath(repoPath);
+        if (!existsSync(p)) {
+          console.log("No daemon log found.");
+          return 1;
+        }
+        console.log(await readFile(p, "utf8"));
+        return 0;
+      }
+      console.error("Usage: agent-relay daemon start|run|stop|status|logs --repo <path>");
+      return 2;
+    }
+
     case "init": {
       const p = await writeDefaultConfig(repoPath);
       const git = new GitManager(repoPath);
@@ -152,131 +192,57 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
 
     case "status": {
-      if (!existsSync(dbPath(repoPath))) {
-        console.log("No runs yet. Use `agent-relay start`.");
-        return 0;
-      }
-      const store = Store.open(dbPath(repoPath));
+      const { client } = await DaemonClient.fromRepo(repoPath);
       const runId = arg(argv, "run");
-      const runs = runId ? [store.getRun(runId)].filter(Boolean) : store.listResumableRuns();
-      if (runs.length === 0) {
-        console.log("No active runs.");
-      }
+      const snap = await client.request<{ runs: Array<{ id: string; state: string; activeAgent?: string | null; activeRole?: string | null }>; selectedRun?: { id: string; state: string; activeAgent?: string | null; activeRole?: string | null } | null; tasks: Array<{ taskId: string; status: string; title: string }>; findings: unknown[]; deferredAuditItems: unknown[] }>("GET", `/v1/runs${runId ? `?run=${encodeURIComponent(runId)}` : ""}`, undefined, false);
+      const runs = runId ? [snap.selectedRun].filter(Boolean) : snap.runs;
+      if (runs.length === 0) console.log("No runs.");
       for (const run of runs) {
         if (!run) continue;
         console.log(`Run ${run.id}: ${run.state} (agent=${run.activeAgent ?? "-"}, role=${run.activeRole ?? "-"})`);
-        for (const t of store.listTasks(run.id)) console.log(`  task ${t.taskId} [${t.status}] ${t.title}`);
-        const findings = store.listUnresolvedFindings(run.id);
-        console.log(`  unresolved findings: ${findings.length}`);
-        console.log(`  deferred audit items: ${store.listDeferredAudit(run.id).length}`);
       }
-      store.close();
+      if (snap.selectedRun) {
+        for (const t of snap.tasks) console.log(`  task ${t.taskId} [${t.status}] ${t.title}`);
+        console.log(`  unresolved findings: ${snap.findings.length}`);
+        console.log(`  deferred audit items: ${snap.deferredAuditItems.length}`);
+      }
       return 0;
     }
 
     case "pause": {
-      if (!existsSync(dbPath(repoPath))) {
-        console.error("No Agent Relay database found for this repository.");
-        return 1;
+      const { client } = await DaemonClient.fromRepo(repoPath);
+      const runId = arg(argv, "run");
+      if (!runId) {
+        console.error("Provide --run <id>.");
+        return 2;
       }
-      const store = Store.open(dbPath(repoPath));
-      try {
-        const run = latestRun(store, arg(argv, "run"));
-        if (!run) {
-          console.error("Run not found.");
-          return 1;
-        }
-        if (run.state === "PAUSED") {
-          console.log(`Run ${run.id} is already paused.`);
-          return 0;
-        }
-        if (isTerminal(run.state)) {
-          console.error(`Run ${run.id} is terminal (${run.state}) and cannot be paused.`);
-          return 1;
-        }
-        new RunController(store).transition(run.id, "PAUSED", {
-          reason: "paused by operator",
-          activeAgent: run.activeAgent,
-          activeRole: run.activeRole,
-          taskId: run.currentTaskId,
-        });
-        console.log(`Paused run ${run.id}.`);
-        return 0;
-      } finally {
-        store.close();
-      }
+      const r = await client.request<{ state: string }>("POST", `/v1/runs/${encodeURIComponent(runId)}/pause`, {});
+      console.log(`Run ${runId} state: ${r.state}`);
+      return 0;
     }
 
     case "cancel": {
-      if (!existsSync(dbPath(repoPath))) {
-        console.error("No Agent Relay database found for this repository.");
-        return 1;
+      const { client } = await DaemonClient.fromRepo(repoPath);
+      const runId = arg(argv, "run");
+      if (!runId) {
+        console.error("Provide --run <id>.");
+        return 2;
       }
-      const store = Store.open(dbPath(repoPath));
-      try {
-        const run = latestRun(store, arg(argv, "run"));
-        if (!run) {
-          console.error("Run not found.");
-          return 1;
-        }
-        if (run.state === "CANCELLED") {
-          console.log(`Run ${run.id} is already cancelled.`);
-          return 0;
-        }
-        if (isTerminal(run.state)) {
-          console.error(`Run ${run.id} is terminal (${run.state}) and cannot be cancelled.`);
-          return 1;
-        }
-        new RunController(store).transition(run.id, "CANCELLED", {
-          reason: "cancelled by operator",
-          activeAgent: run.activeAgent,
-          activeRole: run.activeRole,
-          taskId: run.currentTaskId,
-        });
-        console.log(`Cancelled run ${run.id}.`);
-        return 0;
-      } finally {
-        store.close();
-      }
+      const r = await client.request<{ state: string }>("POST", `/v1/runs/${encodeURIComponent(runId)}/cancel`, {});
+      console.log(`Run ${runId} state: ${r.state}`);
+      return 0;
     }
 
     case "resume": {
-      if (!existsSync(dbPath(repoPath))) {
-        console.error("No Agent Relay database found for this repository.");
-        return 1;
+      const { client } = await DaemonClient.fromRepo(repoPath);
+      const runId = arg(argv, "run");
+      if (!runId) {
+        console.error("Provide --run <id>.");
+        return 2;
       }
-      const store = Store.open(dbPath(repoPath));
-      try {
-        const run = latestRun(store, arg(argv, "run"));
-        if (!run) {
-          console.error("Run not found.");
-          return 1;
-        }
-        if (isTerminal(run.state)) {
-          console.error(`Run ${run.id} is terminal (${run.state}) and cannot be resumed.`);
-          return 1;
-        }
-        if (run.state === "PAUSED") {
-          const pauseTransition = [...store.listTransitions(run.id)].reverse().find((t) => t.nextState === "PAUSED");
-          const target = pauseTransition?.priorState && canTransition("PAUSED", pauseTransition.priorState)
-            ? pauseTransition.priorState
-            : run.currentTaskId
-              ? "IMPLEMENTING"
-              : "CREATED";
-          new RunController(store).transition(run.id, target, {
-            reason: "resumed by operator",
-            activeAgent: run.activeAgent,
-            activeRole: run.activeRole,
-            taskId: run.currentTaskId,
-          });
-        }
-        await resumeRun(repoPath, store, run.id);
-        const final = store.getRun(run.id)!;
-        console.log(`Run ${run.id} state: ${final.state}`);
-        return final.state.startsWith("COMPLETED") || final.state === "PAUSED" || final.state === "BLOCKED" ? 0 : 1;
-      } finally {
-        store.close();
-      }
+      const r = await client.request<{ state: string }>("POST", `/v1/runs/${encodeURIComponent(runId)}/resume`, {});
+      console.log(`Run ${runId} state: ${r.state}`);
+      return 0;
     }
 
     case "audit": {
@@ -303,24 +269,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return 2;
       }
       await writeDefaultConfig(repoPath);
-      const config = await loadConfig(repoPath);
-      const store = Store.open(dbPath(repoPath));
-      const usage = new UsageManager(config.usage.thresholds as never);
-      usage.setManualMode("claude", config.usage.claude.mode);
-      usage.setManualMode("codex", config.usage.codex.mode);
-      const providers = buildProviders();
-      const logger = createLogger({ level: "info", write: (l) => process.stdout.write(l + "\n") });
-
-      const projectId = store.upsertProject(repoPath, repoPath.split(/[\\/]/).pop() ?? "project");
-      const run = store.createRun({ projectId, goal, config });
-      console.log(`Starting run ${run.id}`);
-      const orch = new Orchestrator({ store, providers, usage, git, config, repoPath, logger });
-      await orch.run(run.id);
-      const final = store.getRun(run.id)!;
-      console.log(`Run ${run.id} finished in state: ${final.state}`);
-      console.log(`Reports: ${join(repoPath, ".agent-relay", "reports")}`);
-      store.close();
-      return final.state.startsWith("COMPLETED") ? 0 : 1;
+      const { client } = await DaemonClient.fromRepo(repoPath);
+      const started = await client.request<{ runId: string }>("POST", "/v1/runs", { repoPath, goal });
+      console.log(`Submitted run ${started.runId} to daemon.`);
+      for (;;) {
+        const snap = await client.request<{ selectedRun?: { state: string } | null }>("GET", `/v1/runs?run=${encodeURIComponent(started.runId)}`, undefined, false);
+        const state = snap.selectedRun?.state;
+        if (state && (isTerminal(state as never) || state === "BLOCKED" || state === "PAUSED")) {
+          console.log(`Run ${started.runId} finished in state: ${state}`);
+          console.log(`Reports: ${join(repoPath, ".agent-relay", "reports")}`);
+          return state.startsWith("COMPLETED") ? 0 : 1;
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
     }
 
     case "--help":
