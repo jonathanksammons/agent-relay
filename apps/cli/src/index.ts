@@ -12,6 +12,7 @@ import { startDashboard } from "@agent-relay/dashboard";
 import { createDaemonServer, DaemonClient, isProcessAlive, logPath, readRuntimeInfo } from "@agent-relay/daemon";
 import { loadConfig, writeDefaultConfig } from "./config-io.js";
 import { runDoctor } from "./doctor.js";
+import { validateProviders } from "./validate-providers.js";
 
 const USAGE = `agent-relay — local multi-agent dev orchestrator
 
@@ -28,6 +29,8 @@ Commands:
   cancel    --repo <path> [--run <id>]     Cancel a non-terminal run
   dashboard --repo <path> [--port <n>]     Start the local web dashboard
   daemon    start|run|stop|status|logs     Manage the local daemon for a repo
+  validate-providers [--dry-run|--live]     Validate real provider adapter paths
+            [--provider claude|codex|both] [--keep-temp] [--verbose]
   providers                               Show provider health
   usage     --repo <path>                 Show current usage estimates (labeled)
   config    --repo <path>                 Print effective configuration
@@ -51,6 +54,10 @@ function intArg(argv: string[], name: string, fallback: number): number {
   return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 
+function hasFlag(argv: string[], name: string): boolean {
+  return argv.includes(`--${name}`);
+}
+
 function buildProviders(): Map<AgentId, AgentProvider> {
   const m = new Map<AgentId, AgentProvider>();
   m.set("claude", createClaudeProvider());
@@ -63,6 +70,26 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const repoPath = resolve(arg(argv, "repo") ?? process.cwd());
 
   switch (cmd) {
+    case "validate-providers": {
+      const provider = (arg(argv, "provider") ?? "both") as "claude" | "codex" | "both";
+      if (!["claude", "codex", "both"].includes(provider)) {
+        console.error("--provider must be claude, codex, or both");
+        return 2;
+      }
+      const mode = hasFlag(argv, "live") ? "live" : "dry-run";
+      const result = await validateProviders({
+        mode,
+        provider,
+        keepTemp: hasFlag(argv, "keep-temp"),
+        verbose: hasFlag(argv, "verbose"),
+      });
+      console.log(`Provider validation report: ${result.reportPath}`);
+      if (mode === "dry-run" || hasFlag(argv, "verbose")) {
+        console.log(JSON.stringify(result.report, null, 2));
+      }
+      return 0;
+    }
+
     case "daemon": {
       const sub = argv[1];
       const port = intArg(argv, "port", 4318);

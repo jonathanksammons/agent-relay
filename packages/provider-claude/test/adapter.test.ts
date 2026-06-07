@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { createClaudeProvider } from "@agent-relay/provider-claude";
-import { createCodexProvider } from "@agent-relay/provider-codex";
+import { claudeCliConfig, createClaudeProvider } from "@agent-relay/provider-claude";
+import { codexCliConfig, createCodexProvider } from "@agent-relay/provider-codex";
 import { makeFakeChild, type SpawnFn } from "@agent-relay/provider-cli";
 import type { AgentExecutionRequest, AgentEvent } from "@agent-relay/protocol";
 
@@ -79,5 +79,35 @@ describe("CLI adapters (mocked process)", () => {
     ac.abort();
     const events = await p;
     expect(events.some((e) => e.type === "cancelled")).toBe(true);
+  });
+
+  it("parses qualitative provider warning fixtures without inventing percentages", () => {
+    const claude = claudeCliConfig().parseUsageWarning!;
+    const codex = codexCliConfig().parseUsageWarning!;
+
+    expect(claude("usage limit reached, resets at 2026-06-08T00:00:00Z")).toMatchObject({
+      status: "UNAVAILABLE",
+      source: "cli_warning",
+      estimatedRemainingPercent: null,
+    });
+    expect(claude("approaching usage limit")).toMatchObject({
+      status: "CONSTRAINED",
+      confidence: "medium",
+      estimatedRemainingPercent: null,
+    });
+    expect(claude("usage limit low remaining, reserve your requests")).toMatchObject({
+      status: "RESERVE",
+      estimatedRemainingPercent: null,
+    });
+    expect(codex("429 too many requests retry after 60")).toMatchObject({
+      status: "CONSTRAINED",
+      source: "rate_limit_header",
+      estimatedRemainingPercent: null,
+    });
+    expect(codex("quota reached")).toMatchObject({ status: "UNAVAILABLE" });
+    expect(codex("usage limit low remaining")).toMatchObject({ status: "RESERVE" });
+    expect(claude("temporary capacity issue, try again later")).toBeNull();
+    expect(codex("authentication failed: not logged in")).toBeNull();
+    expect(codex("some new warning wording")).toBeNull();
   });
 });

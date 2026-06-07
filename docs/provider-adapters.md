@@ -48,3 +48,17 @@ and `CODEX_CLI_ARGS`. Auth detected via `OPENAI_API_KEY` / `CODEX_API_KEY`.
 - Interactive terminal behavior is **not** treated as a stable API.
 - Claude credentials are never exposed to Codex prompts or vice versa.
 - Tested in `packages/provider-claude/test/adapter.test.ts` (mocked processes).
+
+## Opt-in validation
+
+`agent-relay validate-providers` validates the real adapter path without making provider
+calls by default. `--dry-run` prints the normalized task, executable, safe arguments, and
+disposable repository plan. `--live` creates a temporary Git repository, invokes the chosen
+provider(s) once through the production adapter, requires structured protocol output, verifies
+an actual repository edit, runs deterministic tests, and writes a redacted report under
+`validation-reports/`.
+
+With `--provider both`, live mode uses one provider as implementer and the other as reviewer
+with a structured `RoleTransfer` handoff. Live failures are reported honestly as missing
+executable, unauthenticated, rate limited, timeout, malformed structured output, process
+failure, permission denial, or verification failure.

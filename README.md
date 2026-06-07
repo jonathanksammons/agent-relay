@@ -67,7 +67,7 @@ node apps/cli/bin/agent-relay.mjs start \
 ```
 
 Other commands: `status`, `providers`, `usage`, `config`, `audit`, `pause`, `resume`,
-`cancel`, and `daemon start|run|stop|status|logs`. Run with no args for help.
+`cancel`, `daemon start|run|stop|status|logs`, and `validate-providers`. Run with no args for help.
 
 > Tip: after `pnpm install` you can also use the linked `agent-relay` bin directly.
 
@@ -99,6 +99,18 @@ Agent Relay never reads or logs secret values. It only checks for the **presence
 provider auth (e.g. `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` for Claude,
 `OPENAI_API_KEY` for Codex) or a logged-in CLI. Secrets are redacted before any log or
 database write.
+
+Provider adapter validation is opt-in:
+
+```bash
+node apps/cli/bin/agent-relay.mjs validate-providers --dry-run --provider both
+node apps/cli/bin/agent-relay.mjs validate-providers --live --provider claude
+```
+
+Dry-run prints the executable/arguments and disposable repository plan without invoking
+providers. Live mode creates a temporary Git repo, requires structured protocol output,
+runs deterministic tests, writes a redacted report under `validation-reports/`, and deletes
+the repo unless `--keep-temp` is supplied.
 
 ## Role reversal
 

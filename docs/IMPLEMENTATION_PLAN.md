@@ -51,6 +51,7 @@ apps/
   application or packaged desktop shell.
 - The **daemon** is a local per-repository process, not an installed Windows Service or tray app.
   `daemon run` is the reliable foreground mode; `daemon start` launches a detached local process.
-- Real Claude/Codex adapters are implemented against a documented non-interactive contract and
-  tested with mocked processes; they are not validated against live paid CLIs in CI. CLI flags
-  are isolated in each adapter and overridable via env.
+- Real Claude/Codex adapters are implemented against a documented non-interactive contract,
+  tested with mocked processes, and have an opt-in `validate-providers` dry-run/live command.
+  Live validation is never part of `pnpm test` and may fail honestly when authentication/quota
+  is unavailable. CLI flags are isolated in each adapter and overridable via env.

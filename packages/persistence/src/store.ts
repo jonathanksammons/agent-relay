@@ -255,7 +255,7 @@ export class Store {
 
   listTransitions(runId: string): TransitionRecord[] {
     const rows = this.db.all<Record<string, unknown>>(
-      "SELECT * FROM run_state_transitions WHERE run_id=? ORDER BY created_at, id",
+      "SELECT * FROM run_state_transitions WHERE run_id=? ORDER BY rowid",
       [runId],
     );
     return rows.map((r) => ({

@@ -25,11 +25,16 @@ export function codexCliConfig(env: NodeJS.ProcessEnv = process.env): CliProvide
       const l = line.toLowerCase();
       if (/rate limit|quota|usage limit|too many requests|429/.test(l)) {
         const reset = /retry after (\d+)/i.exec(line)?.[1];
+        const status = /exceeded|reached/.test(l)
+          ? "UNAVAILABLE"
+          : /reserve|low remaining|nearly out/.test(l)
+            ? "RESERVE"
+            : "CONSTRAINED";
         return {
           provider: "codex",
           source: "rate_limit_header",
           confidence: "medium",
-          status: /exceeded|reached/.test(l) ? "UNAVAILABLE" : "CONSTRAINED",
+          status,
           estimatedRemainingPercent: null,
           warning: line.slice(0, 200),
           resetAt: reset ? new Date(Date.now() + Number(reset) * 1000).toISOString() : null,

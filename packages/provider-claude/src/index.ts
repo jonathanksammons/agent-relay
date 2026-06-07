@@ -26,11 +26,16 @@ export function claudeCliConfig(env: NodeJS.ProcessEnv = process.env): CliProvid
       const l = line.toLowerCase();
       if (/rate limit|usage limit|quota|approaching .* limit/.test(l)) {
         const reset = /resets? at ([^\s.,]+)/i.exec(line)?.[1] ?? null;
+        const status = /exceeded|reached|no longer/.test(l)
+          ? "UNAVAILABLE"
+          : /reserve|low remaining|nearly out/.test(l)
+            ? "RESERVE"
+            : "CONSTRAINED";
         return {
           provider: "claude",
           source: "cli_warning",
           confidence: "medium",
-          status: /exceeded|reached|no longer/.test(l) ? "UNAVAILABLE" : "CONSTRAINED",
+          status,
           estimatedRemainingPercent: null,
           warning: line.slice(0, 200),
           resetAt: reset,

@@ -62,9 +62,9 @@
       ]
     }
   ],
-  "testStatus": { "files": 14, "tests": 75, "passing": 75, "typecheck": "clean" },
+  "testStatus": { "files": 15, "tests": 77, "passing": 77, "typecheck": "clean" },
   "knownIssues": [
-    "Real Claude/Codex adapters implement a documented non-interactive contract and are exercised via mocked spawners; they are not validated against live paid CLIs in CI. CLI flags are isolated per adapter and overridable via env (CLAUDE_CLI/CODEX_CLI/*_ARGS).",
+    "Real Claude/Codex adapters implement a documented non-interactive contract, are exercised via mocked spawners, and can be validated with opt-in dry-run/live provider validation. Live validation is not part of CI and can fail honestly when authentication/quota is unavailable. CLI flags are isolated per adapter and overridable via env (CLAUDE_CLI/CODEX_CLI/*_ARGS).",
     "Dashboard is a lightweight local HTTP/HTML UI, not a packaged desktop shell or large front-end application.",
     "Daemon is a local per-repository process with foreground and detached modes, not an installed Windows Service or tray app."
   ]
