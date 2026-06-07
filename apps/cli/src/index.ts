@@ -31,7 +31,8 @@ Commands:
   daemon    start|run|stop|status|logs     Manage the local daemon for a repo
   validate-providers [--dry-run|--live]     Validate real provider adapter paths
             [--provider claude|codex|both] [--keep-temp] [--verbose]
-  providers                               Show provider health
+  providers status                        Show cached provider readiness
+  providers check --provider <p> [--force] Check provider readiness explicitly
   usage     --repo <path>                 Show current usage estimates (labeled)
   config    --repo <path>                 Print effective configuration
   audit     --repo <path> --run <id>      Print the deferred audit report
@@ -58,11 +59,43 @@ function hasFlag(argv: string[], name: string): boolean {
   return argv.includes(`--${name}`);
 }
 
-function buildProviders(): Map<AgentId, AgentProvider> {
+function providerEnv(repoPath: string, cacheMinutes = 30): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    AGENT_RELAY_PROVIDER_CACHE_PATH:
+      process.env.AGENT_RELAY_PROVIDER_CACHE_PATH ?? join(repoPath, ".agent-relay", "provider-readiness-cache.json"),
+    AGENT_RELAY_PROVIDER_PROBE_CACHE_MINUTES:
+      process.env.AGENT_RELAY_PROVIDER_PROBE_CACHE_MINUTES ?? String(cacheMinutes),
+  };
+}
+
+function buildProviders(repoPath: string, cacheMinutes = 30): Map<AgentId, AgentProvider> {
+  const env = providerEnv(repoPath, cacheMinutes);
   const m = new Map<AgentId, AgentProvider>();
-  m.set("claude", createClaudeProvider());
-  m.set("codex", createCodexProvider());
+  m.set("claude", createClaudeProvider(undefined, env));
+  m.set("codex", createCodexProvider(undefined, env));
   return m;
+}
+
+function selectedProviderIds(value: string | undefined): AgentId[] {
+  const p = value ?? "both";
+  if (p === "both") return ["claude", "codex"];
+  if (p === "claude" || p === "codex") return [p];
+  throw new Error("--provider must be claude, codex, or both");
+}
+
+function formatHealth(h: Awaited<ReturnType<AgentProvider["healthCheck"]>>): string {
+  const evidence = h.authenticationEvidence ?? "unknown";
+  const confidence = h.authenticationConfidence ?? "low";
+  const verified = h.lastAuthenticatedAt ?? "never";
+  const tokenUsage = h.probeTokenUsage === null || h.probeTokenUsage === undefined ? "" : `, probeTokens=${h.probeTokenUsage}`;
+  return `${h.id}: ${h.status} (version=${h.version ?? "n/a"})
+  executable: ${h.executableReady === false ? "missing" : "ready"}
+  authentication: ${h.authenticationReady ? "authenticated" : "not verified"}
+  evidence: ${evidence}
+  last verified: ${verified}
+  confidence: ${confidence}${tokenUsage}
+  detail: ${h.detail}`;
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
@@ -176,16 +209,35 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
 
     case "providers": {
-      for (const [, provider] of buildProviders()) {
-        const h = await provider.healthCheck();
-        console.log(`${provider.id}: ${h.status} (auth=${h.authenticated}, version=${h.version ?? "n/a"}) — ${h.detail}`);
+      const sub = argv[1] ?? "status";
+      const cfg = await loadConfig(repoPath);
+      const providers = buildProviders(repoPath, cfg.usage.providerProbeCacheMinutes);
+      if (sub === "status") {
+        for (const id of selectedProviderIds(arg(argv, "provider"))) {
+          const h = await providers.get(id)!.healthCheck();
+          console.log(formatHealth(h));
+        }
+        return 0;
       }
-      return 0;
+      if (sub === "check") {
+        const force = hasFlag(argv, "force");
+        for (const id of selectedProviderIds(arg(argv, "provider"))) {
+          const provider = providers.get(id)!;
+          const h = provider.checkReadiness
+            ? await provider.checkReadiness({ allowLiveProbe: true, force })
+            : await provider.healthCheck();
+          console.log(formatHealth(h));
+        }
+        return 0;
+      }
+      console.error("Usage: agent-relay providers status|check [--provider claude|codex|both] [--force]");
+      return 2;
     }
 
     case "usage": {
       const usage = new UsageManager();
-      const providers = buildProviders();
+      const cfg = await loadConfig(repoPath);
+      const providers = buildProviders(repoPath, cfg.usage.providerProbeCacheMinutes);
       for (const [id, provider] of providers) {
         const live = await provider.getUsageState();
         usage.ingest(id, {

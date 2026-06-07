@@ -1,4 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { claudeCliConfig, createClaudeProvider } from "@agent-relay/provider-claude";
 import { codexCliConfig, createCodexProvider } from "@agent-relay/provider-codex";
 import { makeFakeChild, type SpawnFn } from "@agent-relay/provider-cli";
@@ -55,13 +58,54 @@ describe("CLI adapters (mocked process)", () => {
     expect(err?.errorCategory).toBe("provider_rate_limit");
   });
 
-  it("reports health as unauthenticated when no auth env is present", async () => {
+  it("does not classify missing auth env as unauthenticated without a probe", async () => {
     const spawn: SpawnFn = () => makeFakeChild({ stdout: ["1.2.3"], exitCode: 0 });
     const provider = createCodexProvider(spawn, {}); // no OPENAI_API_KEY
     const health = await provider.healthCheck();
-    expect(health.status).toBe("unauthenticated");
+    expect(health.status).toBe("degraded");
     expect(health.authenticated).toBe(false);
+    expect(health.authenticationEvidence).toBe("unknown");
     expect(health.version).toBe("1.2.3");
+  });
+
+  it("uses a forced live probe to verify persisted CLI login and caches the result", async () => {
+    const cacheDir = await mkdtemp(join(tmpdir(), "ar-provider-cache-"));
+    let probeCalls = 0;
+    const spawn: SpawnFn = (_command, args) => {
+      if (args.includes("--version")) return makeFakeChild({ stdout: ["codex-cli 1.2.3"], exitCode: 0 });
+      probeCalls += 1;
+      return makeFakeChild({ stdout: ["CODEX_AUTH_OK\n7,688 tokens used"], exitCode: 0 });
+    };
+    const env = { AGENT_RELAY_PROVIDER_CACHE_PATH: join(cacheDir, "cache.json") };
+    const provider = createCodexProvider(spawn, env);
+    const forced = await provider.checkReadiness({ allowLiveProbe: true, force: true });
+    expect(forced.status).toBe("ready");
+    expect(forced.authenticated).toBe(true);
+    expect(forced.authenticationEvidence).toBe("persisted_cli_session");
+    expect(forced.probeTokenUsage).toBe(7688);
+    expect(forced.probeWarning).toContain("high token usage");
+    const cached = await provider.healthCheck();
+    expect(cached.status).toBe("ready");
+    expect(cached.lastAuthenticatedAt).toBe(forced.lastAuthenticatedAt);
+    expect(probeCalls).toBe(1);
+  });
+
+  it("invalidates cached readiness on authentication rejection", async () => {
+    const cacheDir = await mkdtemp(join(tmpdir(), "ar-provider-cache-"));
+    let fail = false;
+    const spawn: SpawnFn = (_command, args) => {
+      if (args.includes("--version")) return makeFakeChild({ stdout: ["2.1.168 (Claude Code)"], exitCode: 0 });
+      return fail
+        ? makeFakeChild({ stderr: ["401 not logged in"], exitCode: 1 })
+        : makeFakeChild({ stdout: ["CLAUDE_AUTH_OK"], exitCode: 0 });
+    };
+    const env = { AGENT_RELAY_PROVIDER_CACHE_PATH: join(cacheDir, "cache.json") };
+    const provider = createClaudeProvider(spawn, env);
+    expect((await provider.checkReadiness({ allowLiveProbe: true, force: true })).status).toBe("ready");
+    fail = true;
+    const rejected = await provider.checkReadiness({ allowLiveProbe: true, force: true });
+    expect(rejected.status).toBe("unauthenticated");
+    expect((await provider.healthCheck()).status).toBe("degraded");
   });
 
   it("reports missing when the executable cannot be found", async () => {
@@ -106,6 +150,10 @@ describe("CLI adapters (mocked process)", () => {
     });
     expect(codex("quota reached")).toMatchObject({ status: "UNAVAILABLE" });
     expect(codex("usage limit low remaining")).toMatchObject({ status: "RESERVE" });
+    expect(codex("ERROR: You've hit your usage limit. try again at 5:02 PM.")).toMatchObject({
+      status: "UNAVAILABLE",
+      resetAt: "5:02 PM",
+    });
     expect(claude("temporary capacity issue, try again later")).toBeNull();
     expect(codex("authentication failed: not logged in")).toBeNull();
     expect(codex("some new warning wording")).toBeNull();

@@ -66,7 +66,7 @@ node apps/cli/bin/agent-relay.mjs start \
   --goal-file goal.md
 ```
 
-Other commands: `status`, `providers`, `usage`, `config`, `audit`, `pause`, `resume`,
+Other commands: `status`, `providers status`, `providers check`, `usage`, `config`, `audit`, `pause`, `resume`,
 `cancel`, `daemon start|run|stop|status|logs`, and `validate-providers`. Run with no args for help.
 
 > Tip: after `pnpm install` you can also use the linked `agent-relay` bin directly.
@@ -95,10 +95,20 @@ node apps/cli/bin/agent-relay.mjs daemon run --repo "C:\Users\name\Documents\pro
 
 ## Authentication expectations
 
-Agent Relay never reads or logs secret values. It only checks for the **presence** of
-provider auth (e.g. `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` for Claude,
-`OPENAI_API_KEY` for Codex) or a logged-in CLI. Secrets are redacted before any log or
-database write.
+Agent Relay never reads or logs secret values. Authentication readiness is separated from
+executable readiness and usage status. Environment-variable presence is accepted when configured,
+but persisted CLI login sessions are also supported through explicit readiness probes.
+`doctor`, dashboard polling, daemon heartbeats, scheduler decisions, and usage refreshes use
+cached readiness and do not silently spend provider calls.
+
+```bash
+node apps/cli/bin/agent-relay.mjs providers status --provider both
+node apps/cli/bin/agent-relay.mjs providers check --provider claude --force
+node apps/cli/bin/agent-relay.mjs providers check --provider codex --force
+```
+
+Successful live checks are cached for `usage.providerProbeCacheMinutes` (default 30). Reports show
+evidence, confidence, last verified time, and token usage when the CLI reports it.
 
 Provider adapter validation is opt-in:
 

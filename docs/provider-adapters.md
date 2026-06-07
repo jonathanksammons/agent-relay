@@ -8,6 +8,7 @@ interface AgentProvider {
   id: string;
   capabilities(): Promise<ProviderCapabilities>;
   healthCheck(): Promise<ProviderHealth>;
+  checkReadiness?(options?: ProviderReadinessOptions): Promise<ProviderHealth>;
   getUsageState(): Promise<UsageState>;
   execute(request: AgentExecutionRequest): AsyncIterable<AgentEvent>;
   cancel(executionId: string): Promise<void>;
@@ -17,29 +18,46 @@ interface AgentProvider {
 ## Shared base (`packages/provider-cli`)
 
 `CliAgentProvider` implements the interface for any CLI-based agent. It takes a
-`CliProviderConfig` describing the executable, argv builder, version args, auth env vars, a
-usage-warning line parser, and an error classifier. A `SpawnFn` is injectable so adapters are
+`CliProviderConfig` describing the executable, argv builder, version args, auth env vars,
+optional minimal readiness probe, a usage-warning line parser, and an error classifier.
+A `SpawnFn` is injectable so adapters are
 tested deterministically with `makeFakeChild(...)` — **no paid calls**.
 
 Capabilities supported uniformly:
-availability detection, auth-readiness (presence only, never the secret), non-interactive
-execution, streamed `AgentEvent`s, cancellation (AbortSignal + `cancel()`), timeout, working
-directory, role/system-prompt injection, structured-output capture, usage-warning capture, and
-error classification (`provider_rate_limit`, `provider_auth`, `provider_timeout`,
-`provider_process`).
+executable readiness, authentication readiness, provider availability, usage/rate-limit status,
+non-interactive execution, streamed `AgentEvent`s, cancellation (AbortSignal + `cancel()`),
+timeout, working directory, role/system-prompt injection, structured-output capture,
+usage-warning capture, and error classification (`provider_rate_limit`, `provider_auth`,
+`provider_timeout`, `provider_process`).
+
+Authentication readiness is layered:
+
+- executable exists and version command succeeds;
+- cached successful readiness probe, if present and unexpired;
+- environment-variable presence, when configured;
+- explicit minimal live probe only when requested by `providers check` or live validation.
+
+Ordinary `healthCheck()`, daemon polling, dashboard refreshes, scheduler decisions, and usage
+refreshes do **not** spend provider calls. A successful live probe is cached for
+`usage.providerProbeCacheMinutes` (default 30). The cache stores evidence, last verified time,
+confidence, expiry, and reported token usage when available. It is invalidated by a forced check,
+authentication rejection, version/config key change, or expiry.
 
 Raw provider logs are captured as the `completed` event's `raw` and stored separately from
 normalized orchestration events. Secrets are redacted before emit.
 
 ## Claude Code (`packages/provider-claude`)
 
-Runs the Claude Code CLI non-interactively (`-p`). Overridable via `CLAUDE_CLI` and
-`CLAUDE_CLI_ARGS`. Auth detected via `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN`.
+Runs the Claude Code CLI non-interactively (`-p`) with controlled read/edit tool access for
+implementation turns. Overridable via `CLAUDE_CLI` and `CLAUDE_CLI_ARGS`. Auth can be proven by
+environment-variable presence or a cached persisted CLI session probe.
 
 ## Codex (`packages/provider-codex`)
 
-Runs the Codex CLI `exec` subcommand reading the prompt from stdin. Overridable via `CODEX_CLI`
-and `CODEX_CLI_ARGS`. Auth detected via `OPENAI_API_KEY` / `CODEX_API_KEY`.
+Runs the Codex CLI `exec` subcommand reading the prompt from stdin with workspace-write
+sandboxing. Overridable via `CODEX_CLI` and `CODEX_CLI_ARGS`. Auth can be proven by
+environment-variable presence or a cached persisted CLI session probe. Reported token usage from
+readiness probes is recorded when Codex prints it; high usage is surfaced as a warning.
 
 ## Notes
 

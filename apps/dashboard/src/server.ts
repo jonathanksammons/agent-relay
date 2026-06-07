@@ -30,6 +30,7 @@ function disconnectedSnapshot(repoPath: string, error: string) {
     findings: [],
     deferredAuditItems: [],
     events: [],
+    providerHealth: [],
     usage: [],
     reports: { final: null, deferred: null },
   };
@@ -44,7 +45,14 @@ export async function createDashboardSnapshot(input: {
     const { client } = await DaemonClient.fromRepo(repoPath);
     const version = await client.version();
     const data = await client.request<Record<string, unknown>>("GET", `/v1/runs${input.runId ? `?run=${encodeURIComponent(input.runId)}` : ""}`, undefined, false);
-    return { daemon: { connected: true, version, error: null }, hasDatabase: true, ...data };
+    const providers = await client.request<{ providers: Array<{ health: unknown; usage: unknown }> }>("GET", "/v1/providers", undefined, false);
+    return {
+      daemon: { connected: true, version, error: null },
+      hasDatabase: true,
+      ...data,
+      providerHealth: providers.providers.map((p) => p.health),
+      usage: providers.providers.map((p) => p.usage),
+    };
   } catch (e) {
     return disconnectedSnapshot(repoPath, e instanceof Error ? e.message : String(e));
   }
@@ -208,6 +216,7 @@ pre { white-space:pre-wrap; background:#f1f3f4; border:1px solid var(--line); bo
   <section><h2>Task Board</h2><div id="tasks"></div></section>
   <section><h2>Verification</h2><div id="verification"></div></section>
   <section><h2>Findings</h2><div id="findings"></div></section>
+  <section><h2>Provider Readiness</h2><div id="providers"></div></section>
   <section><h2>Usage</h2><div id="usage"></div></section>
   <section><h2>Role Switch History</h2><div id="transfers"></div></section>
   <section><h2>Final Report</h2><pre id="report"></pre></section>
@@ -239,6 +248,7 @@ async function load(){
   q("tasks").innerHTML = table(s.tasks, [['Task', r=>r.taskId], ['Status', r=>r.status], ['Attempts', r=>r.attempts], ['Title', r=>r.title]]);
   q("verification").innerHTML = table(s.verificationResults, [['Verifier', r=>r.verifierId], ['Status', r=>r.status], ['Exit', r=>r.exitCode], ['Summary', r=>r.stderrSummary || r.stdoutSummary]]);
   q("findings").innerHTML = table(s.findings, [['Severity', r=>r.severity], ['File', r=>r.file], ['Resolved', r=>r.resolved ? 'yes' : 'no'], ['Required change', r=>r.requiredChange]]);
+  q("providers").innerHTML = table(s.providerHealth || [], [['Provider', r=>r.id], ['Executable', r=>r.executableReady === false ? 'missing' : 'ready'], ['Authentication', r=>r.authenticationReady ? 'authenticated' : 'not verified'], ['Evidence', r=>r.authenticationEvidence || 'unknown'], ['Last verified', r=>r.lastAuthenticatedAt || 'never'], ['Confidence', r=>r.authenticationConfidence || 'low']]);
   q("usage").innerHTML = table(s.usage, [['Provider', r=>r.provider], ['Status', r=>r.status], ['Estimate', r=>r.estimatedRemainingPercent == null ? 'n/a' : '~'+r.estimatedRemainingPercent+'%'], ['Source', r=>r.source+' / '+r.confidence], ['Warning', r=>r.warning || '']]);
   q("transfers").innerHTML = table(s.roleTransfers, [['Task', r=>r.taskId], ['From', r=>r.fromAgent], ['To', r=>r.toAgent], ['Reason', r=>r.reason], ['Checkpoint', r=>r.checkpointRef || '-']]);
   q("report").textContent = s.reports.final || s.reports.deferred || 'No final report yet.';

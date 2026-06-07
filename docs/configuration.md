@@ -24,6 +24,7 @@ usage:
     constrainedPercent: 30
     reservePercent: 15
     unavailablePercent: 5
+  providerProbeCacheMinutes: 30
   claude:
     mode: auto                          # auto | healthy | constrained | reserve | unavailable
     preserveReserveFor: [architecture_deadlock, critical_review, final_audit]
@@ -79,3 +80,11 @@ verifiers:
 `id, command, args, cwd, envAllowlist, required, timeoutSeconds, expectedExitCode, kind, taskIds,
 platform` (`all | win32 | darwin | linux`). Only allow-listed env vars (plus shell essentials) are
 passed to verifier processes. `kind` feeds the completion policy (build/tests/lint gates).
+
+## Provider readiness cache
+
+`usage.providerProbeCacheMinutes` controls how long Agent Relay trusts a successful explicit
+provider readiness probe. The default is 30 minutes. Cached readiness records the evidence
+(`persisted_cli_session`, `env_var`, etc.), confidence, last verified timestamp, expiry, and
+reported token usage when available. Dashboard polling, daemon heartbeats, scheduler decisions,
+usage refreshes, and `doctor` do not trigger live probes automatically.

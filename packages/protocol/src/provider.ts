@@ -30,8 +30,31 @@ export const ProviderHealth = z.object({
   version: z.string().nullable(),
   detail: z.string(),
   checkedAt: z.string(),
+  executableReady: z.boolean().optional(),
+  authenticationReady: z.boolean().optional(),
+  providerAvailable: z.boolean().optional(),
+  usageStatus: z.string().optional(),
+  authenticationEvidence: z
+    .enum(["env_var", "persisted_cli_session", "cached_live_probe", "live_probe", "cli_status", "unknown"])
+    .optional(),
+  authenticationConfidence: z.enum(["high", "medium", "low"]).optional(),
+  lastAuthenticatedAt: z.string().nullable().optional(),
+  cacheExpiresAt: z.string().nullable().optional(),
+  probeTokenUsage: z.number().int().nonnegative().nullable().optional(),
+  probeWarning: z.string().nullable().optional(),
 });
 export type ProviderHealth = z.infer<typeof ProviderHealth>;
+
+export interface ProviderReadinessOptions {
+  /** Use a live minimal prompt if cached/status evidence is not enough. */
+  allowLiveProbe?: boolean;
+  /** Ignore cached readiness and run the strongest allowed check. */
+  force?: boolean;
+  /** Cache lifetime in minutes. Defaults to provider configuration. */
+  cacheMinutes?: number;
+  /** Live probe timeout in milliseconds. */
+  timeoutMs?: number;
+}
 
 export interface AgentExecutionRequest {
   executionId: string;
@@ -82,6 +105,7 @@ export interface AgentProvider {
   readonly id: string;
   capabilities(): Promise<ProviderCapabilities>;
   healthCheck(): Promise<ProviderHealth>;
+  checkReadiness?(options?: ProviderReadinessOptions): Promise<ProviderHealth>;
   getUsageState(): Promise<UsageState>;
   execute(request: AgentExecutionRequest): AsyncIterable<AgentEvent>;
   cancel(executionId: string): Promise<void>;

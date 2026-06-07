@@ -19,9 +19,16 @@ export function claudeCliConfig(env: NodeJS.ProcessEnv = process.env): CliProvid
     executable,
     // `-p`/`--print` runs non-interactively and prints the result; we request the
     // model to emit a single JSON object (enforced downstream by schema validation).
-    buildArgs: () => ({ args: ["-p", ...extra] }),
+    buildArgs: () => ({ args: ["-p", "--permission-mode", "acceptEdits", "--tools", "Read,Edit", ...extra] }),
     versionArgs: ["--version"],
     authEnvVars: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
+    authProbe: {
+      args: ["-p"],
+      stdin: "Reply with only: CLAUDE_AUTH_OK",
+      expectedText: "CLAUDE_AUTH_OK",
+      timeoutMs: 45_000,
+    },
+    probeCacheMinutes: 30,
     parseUsageWarning(line: string): Partial<UsageState> | null {
       const l = line.toLowerCase();
       if (/rate limit|usage limit|quota|approaching .* limit/.test(l)) {

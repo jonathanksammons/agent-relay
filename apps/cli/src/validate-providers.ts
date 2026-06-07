@@ -57,6 +57,22 @@ async function setupDisposableRepo(): Promise<string> {
   return dir;
 }
 
+function initialCommit(repoPath: string): string | null {
+  const r = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repoPath, encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
+function runFinalVerification(repoPath: string): Record<string, unknown> {
+  const test = spawnSync(process.execPath, ["math.test.js"], { cwd: repoPath, encoding: "utf8" });
+  return {
+    command: `${process.execPath} math.test.js`,
+    exitCode: test.status,
+    status: test.status === 0 ? "passed" : "failed",
+    stdout: test.stdout.slice(0, 1000),
+    stderr: test.stderr.slice(0, 1000),
+  };
+}
+
 async function writeReport(root: string, report: unknown): Promise<string> {
   await mkdir(root, { recursive: true });
   const p = join(root, `provider-validation-${Date.now()}.json`);
@@ -72,7 +88,21 @@ async function liveImplement(providerId: AgentId, repoPath: string): Promise<Rec
   }
   const prompt = `${GOAL}
 
-Return only an ImplementationResult JSON. The taskId is validation_add. You may edit math.js only.`;
+You may edit math.js only. Do not modify math.test.js.
+After the edit, your final response must be exactly one raw JSON object with no markdown and no prose.
+The JSON must match this ImplementationResult shape:
+{
+  "taskId": "validation_add",
+  "outcome": "completed",
+  "summary": "short summary",
+  "changedFiles": ["math.js"],
+  "commandsRun": [],
+  "testsAdded": [],
+  "testsRun": [],
+  "knownIssues": [],
+  "deferredChecks": [],
+  "recommendedNextAction": "review"
+}`;
   const result = await runAgent<ImplementationResult>({
     provider,
     role: "IMPLEMENTER",
@@ -113,7 +143,21 @@ async function liveReview(providerId: AgentId, repoPath: string): Promise<Record
     expected: "ReviewResult",
     runId: "validation",
     taskId: "validation_add",
-    prompt: `Review this validation diff. Return only a ReviewResult JSON.\n\n${diff}`,
+    prompt: `Review this validation diff. Do not edit files.
+Return exactly one raw JSON object with no markdown and no prose.
+The JSON must match this ReviewResult shape:
+{
+  "taskId": "validation_add",
+  "verdict": "approved",
+  "findings": [],
+  "verifiedAcceptanceCriterionIds": ["validation_add"],
+  "unverifiedAcceptanceCriterionIds": [],
+  "deferredChecks": [],
+  "recommendedNextAction": "final_verify"
+}
+
+Diff:
+${diff}`,
     systemPrompt: buildSystemPrompt("REVIEWER"),
     workingDirectory: repoPath,
     allowedCommands: ["read", "git diff"],
@@ -154,10 +198,19 @@ export async function validateProviders(opts: ValidateProviderOptions): Promise<
 
   if (opts.mode === "live") {
     const repoPath = await setupDisposableRepo();
-    const live: Record<string, unknown> = { repoPath: opts.keepTemp ? repoPath : "(deleted)", attempts: [] };
+    const live: Record<string, unknown> = {
+      repoPath: opts.keepTemp ? repoPath : "(deleted)",
+      providers,
+      initialCommit: initialCommit(repoPath),
+      initialCommitCreated: !!initialCommit(repoPath),
+      attempts: [],
+      finalVerification: null,
+      tempRepositoryCleaned: false,
+    };
     try {
       if (providers.length === 1) {
         (live.attempts as unknown[]).push(await liveImplement(providers[0]!, repoPath));
+        live.finalVerification = runFinalVerification(repoPath);
       } else {
         const implementer = providers[0]!;
         const reviewer = providers[1]!;
@@ -181,14 +234,21 @@ export async function validateProviders(opts: ValidateProviderOptions): Promise<
             recommendedNextAction: "Review the diff without modifying files.",
           });
           live.roleTransfer = transfer;
-          (live.attempts as unknown[]).push(await liveReview(reviewer, repoPath));
+          const review = await liveReview(reviewer, repoPath);
+          (live.attempts as unknown[]).push(review);
+          live.finalVerification = runFinalVerification(repoPath);
+          live.bothProviderHandoff = review.status === "passed" ? "completed" : "review_failed_after_handoff";
         } else {
           live.roleTransfer = null;
           live.bothProviderHandoff = "skipped: implementer did not complete successfully";
+          live.finalVerification = runFinalVerification(repoPath);
         }
       }
     } finally {
-      if (!opts.keepTemp) await rm(repoPath, { recursive: true, force: true });
+      if (!opts.keepTemp) {
+        await rm(repoPath, { recursive: true, force: true });
+        live.tempRepositoryCleaned = true;
+      }
     }
     report.live = live;
   }

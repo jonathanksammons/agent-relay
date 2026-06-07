@@ -53,6 +53,7 @@ export const AgentRelayConfig = z.object({
           unavailablePercent: z.number().default(5),
         })
         .default({}),
+      providerProbeCacheMinutes: z.number().int().positive().default(30),
       claude: z
         .object({
           mode: ProviderMode.default("auto"),

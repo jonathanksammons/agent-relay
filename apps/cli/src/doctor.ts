@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { openDatabase, migrationStatus, runMigrations } from "@agent-relay/persistence";
 import { createClaudeProvider } from "@agent-relay/provider-claude";
 import { createCodexProvider } from "@agent-relay/provider-codex";
-import { configPath } from "./config-io.js";
+import { configPath, loadConfig } from "./config-io.js";
 
 export interface DoctorCheck {
   name: string;
@@ -24,9 +24,10 @@ function which(cmd: string, args: string[] = ["--version"]): string | null {
   }
 }
 
-/** Provider doctor (spec §22). Never prints secrets; reports presence only. */
+/** Provider doctor (spec §22). Never prints secrets or triggers live provider probes. */
 export async function runDoctor(repoPath: string): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = [];
+  const cfg = await loadConfig(repoPath);
 
   const nodeMajor = Number(process.versions.node.split(".")[0]);
   checks.push({
@@ -53,21 +54,28 @@ export async function runDoctor(repoPath: string): Promise<DoctorCheck[]> {
     checks.push({ name: "SQLite (node:sqlite)", ok: false, detail: String(e), remediation: "Use Node 22+ which bundles node:sqlite." });
   }
 
-  // Provider readiness (auth presence only).
+  // Provider readiness is cache-only. Doctor must not spend provider usage unless
+  // the user explicitly runs `providers check`.
   for (const create of [createClaudeProvider, createCodexProvider]) {
-    const provider = create();
+    const provider = create(undefined, {
+      ...process.env,
+      AGENT_RELAY_PROVIDER_CACHE_PATH:
+        process.env.AGENT_RELAY_PROVIDER_CACHE_PATH ?? join(repoPath, ".agent-relay", "provider-readiness-cache.json"),
+      AGENT_RELAY_PROVIDER_PROBE_CACHE_MINUTES:
+        process.env.AGENT_RELAY_PROVIDER_PROBE_CACHE_MINUTES ?? String(cfg.usage.providerProbeCacheMinutes),
+    });
     const health = await provider.healthCheck();
     checks.push({
       name: `provider:${provider.id}`,
       ok: health.status === "ready",
-      detail: `${health.status}${health.version ? ` (${health.version})` : ""} — ${health.detail}`,
+      detail: `${health.status}${health.version ? ` (${health.version})` : ""} — ${health.detail}; authentication=${health.authenticationReady ? "authenticated" : "not verified"}, evidence=${health.authenticationEvidence ?? "unknown"}, lastVerified=${health.lastAuthenticatedAt ?? "never"}, confidence=${health.authenticationConfidence ?? "low"}`,
       ...(health.status === "ready"
         ? {}
         : {
             remediation:
               health.status === "missing"
                 ? `Install the ${provider.id} CLI and ensure it is on PATH.`
-                : `Authenticate the ${provider.id} CLI / set its API key env var.`,
+                : `Run agent-relay providers check --provider ${provider.id} --force to verify persisted CLI login, or authenticate the ${provider.id} CLI.`,
           }),
     });
   }

@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import YAML from "yaml";
@@ -66,10 +66,28 @@ async function ensureConfig(repoPath: string) {
   return parseConfig(YAML.parse(await readFile(configPath(repoPath), "utf8")));
 }
 
-function defaultProviders(): Map<AgentId, AgentProvider> {
+function providerEnv(repoPath: string): NodeJS.ProcessEnv {
+  let cacheMinutes: number | undefined;
+  try {
+    if (existsSync(configPath(repoPath))) {
+      cacheMinutes = parseConfig(YAML.parse(readFileSync(configPath(repoPath), "utf8"))).usage.providerProbeCacheMinutes;
+    }
+  } catch {
+    cacheMinutes = undefined;
+  }
+  return {
+    ...process.env,
+    AGENT_RELAY_PROVIDER_CACHE_PATH:
+      process.env.AGENT_RELAY_PROVIDER_CACHE_PATH ?? join(repoPath, ".agent-relay", "provider-readiness-cache.json"),
+    ...(cacheMinutes ? { AGENT_RELAY_PROVIDER_PROBE_CACHE_MINUTES: String(cacheMinutes) } : {}),
+  };
+}
+
+function defaultProviders(repoPath: string): Map<AgentId, AgentProvider> {
+  const env = providerEnv(repoPath);
   const m = new Map<AgentId, AgentProvider>();
-  m.set("claude", createClaudeProvider());
-  m.set("codex", createCodexProvider());
+  m.set("claude", createClaudeProvider(undefined, env));
+  m.set("codex", createCodexProvider(undefined, env));
   return m;
 }
 
@@ -154,7 +172,7 @@ export async function createDaemonServer(options: DaemonServerOptions): Promise<
   const port = options.port ?? 4318;
   const token = options.token ?? generateToken();
   const daemonId = options.daemonId ?? newId("daemon");
-  const providers = options.providers ?? defaultProviders();
+  const providers = options.providers ?? defaultProviders(repoPath);
   const log = options.logger ?? createLogger({ level: "info" });
   const staleLockMs = options.staleLockMs ?? 30_000;
   const runtime: DaemonRuntimeInfo = {

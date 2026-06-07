@@ -33,8 +33,9 @@ apps/
 - **Phase 1 — Foundation (DONE):** monorepo, protocol schemas, SQLite persistence + migrations,
   durable state machine, fake provider, verifier, git manager, and tests.
 - **Phase 2 — Adapters (DONE for logic):** Claude + Codex CLI adapters on a shared base with
-  availability/auth detection, streaming events, usage-warning capture, error classification,
-  cancellation, timeout. Exercised with mocked processes. `doctor` command.
+  executable readiness, cached authentication readiness for persisted CLI sessions, provider
+  availability, usage-warning capture, error classification, streaming events, cancellation,
+  timeout. Exercised with mocked processes. `doctor` command.
 - **Phase 3 — Routing (DONE):** usage manager (multi-source, labeled), usage-aware scheduler,
   role reversal with checkpoint + RoleTransfer, context compaction, failure-signature detection.
 - **Phase 4 — UI (DONE for MVP):** CLI run control + audit implemented. Local web dashboard
@@ -53,5 +54,6 @@ apps/
   `daemon run` is the reliable foreground mode; `daemon start` launches a detached local process.
 - Real Claude/Codex adapters are implemented against a documented non-interactive contract,
   tested with mocked processes, and have an opt-in `validate-providers` dry-run/live command.
-  Live validation is never part of `pnpm test` and may fail honestly when authentication/quota
-  is unavailable. CLI flags are isolated in each adapter and overridable via env.
+  Live validation is never part of `pnpm test`; it has been proven for Claude and Codex
+  individually on this machine, and may still fail honestly when provider quota is unavailable.
+  CLI flags are isolated in each adapter and overridable via env.
