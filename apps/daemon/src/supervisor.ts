@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { Store } from "@agent-relay/persistence";
 import { GitManager } from "@agent-relay/git-manager";
 import { UsageManager } from "@agent-relay/usage-manager";
@@ -52,6 +53,7 @@ export class Supervisor {
           config,
           repoPath: this.repoPath,
           logger: this.log,
+          cooldownPath: join(this.repoPath, ".agent-relay", "provider-cooldowns.json"),
         });
         await orch.run(run.id);
       }

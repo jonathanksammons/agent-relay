@@ -52,11 +52,47 @@ export function statusFromPercent(pct: number, t: UsageThresholds): UsageStatus 
   return "HEALTHY";
 }
 
+/** Exponential cooldown configuration used when a provider reports no reset time. */
+export interface CooldownPolicy {
+  baseSeconds: number;
+  maxSeconds: number;
+  multiplier: number;
+}
+
+export const DEFAULT_COOLDOWN: CooldownPolicy = { baseSeconds: 60, maxSeconds: 3600, multiplier: 2 };
+
+/**
+ * A provider cooldown: the provider is treated as UNAVAILABLE until `availableAt`.
+ * Created from a recoverable failure. Reset time (when reported by the provider)
+ * is authoritative; otherwise an exponential backoff is used. Manual force clears it.
+ */
+export interface ProviderCooldown {
+  provider: AgentId;
+  category: string;
+  /** Provider-reported reset time, if any (authoritative). */
+  resetAt: string | null;
+  /** When the provider may be routed to again. */
+  availableAt: string;
+  source: UsageSource;
+  confidence: Confidence;
+  warning: string | null;
+  consecutiveFailures: number;
+  createdAt: string;
+}
+
 export class UsageManager {
   private signals = new Map<AgentId, UsageSignal[]>();
   private manual = new Map<AgentId, ManualMode>();
+  private cooldowns = new Map<AgentId, ProviderCooldown>();
 
-  constructor(private thresholds: UsageThresholds = DEFAULT_THRESHOLDS) {}
+  constructor(
+    private thresholds: UsageThresholds = DEFAULT_THRESHOLDS,
+    private cooldownPolicy: CooldownPolicy = DEFAULT_COOLDOWN,
+  ) {}
+
+  setCooldownPolicy(p: CooldownPolicy): void {
+    this.cooldownPolicy = p;
+  }
 
   setThresholds(t: UsageThresholds): void {
     this.thresholds = t;
@@ -75,6 +111,84 @@ export class UsageManager {
     this.signals.set(provider, list);
   }
 
+  /**
+   * Record a recoverable provider failure and put the provider on cooldown so the
+   * scheduler stops routing to it (spec: avoid retrying the limited provider before
+   * its reset/cooldown). Reset time is authoritative; otherwise exponential backoff.
+   */
+  markUnavailable(
+    provider: AgentId,
+    opts: {
+      category: string;
+      resetAt?: string | null;
+      warning?: string | null;
+      source?: UsageSource;
+      confidence?: Confidence;
+      now?: number;
+    },
+  ): ProviderCooldown {
+    const now = opts.now ?? Date.now();
+    const prior = this.cooldowns.get(provider);
+    const consecutiveFailures = (prior?.consecutiveFailures ?? 0) + 1;
+
+    const resetMs = opts.resetAt ? Date.parse(opts.resetAt) : NaN;
+    let availableAtMs: number;
+    if (Number.isFinite(resetMs) && resetMs > now) {
+      availableAtMs = resetMs;
+    } else {
+      const { baseSeconds, maxSeconds, multiplier } = this.cooldownPolicy;
+      const backoff = Math.min(
+        baseSeconds * Math.pow(multiplier, consecutiveFailures - 1),
+        maxSeconds,
+      );
+      availableAtMs = now + backoff * 1000;
+    }
+
+    const cooldown: ProviderCooldown = {
+      provider,
+      category: opts.category,
+      resetAt: opts.resetAt ?? null,
+      availableAt: new Date(availableAtMs).toISOString(),
+      source: opts.source ?? "rate_limit_header",
+      confidence: opts.confidence ?? "high",
+      warning: opts.warning ?? null,
+      consecutiveFailures,
+      createdAt: new Date(now).toISOString(),
+    };
+    this.cooldowns.set(provider, cooldown);
+    return cooldown;
+  }
+
+  /** Re-apply a cooldown loaded from durable storage (survives daemon restart). */
+  applyPersistedCooldown(cooldown: ProviderCooldown): void {
+    this.cooldowns.set(cooldown.provider, cooldown);
+  }
+
+  /** The active cooldown for a provider, or undefined if none/expired. */
+  activeCooldown(provider: AgentId, now = Date.now()): ProviderCooldown | undefined {
+    const c = this.cooldowns.get(provider);
+    if (!c) return undefined;
+    return Date.parse(c.availableAt) > now ? c : undefined;
+  }
+
+  getCooldown(provider: AgentId): ProviderCooldown | undefined {
+    return this.cooldowns.get(provider);
+  }
+
+  listCooldowns(): ProviderCooldown[] {
+    return [...this.cooldowns.values()];
+  }
+
+  /** Manual force: clear cooldown so the provider can be rechecked/rerouted. */
+  clearCooldown(provider: AgentId): void {
+    this.cooldowns.delete(provider);
+  }
+
+  /** Note a successful execution: clears any cooldown and failure streak. */
+  noteSuccess(provider: AgentId): void {
+    this.cooldowns.delete(provider);
+  }
+
   /** Track local request/token estimate as a low-confidence fallback signal. */
   recordLocalEstimate(provider: AgentId, estimatedRemainingPercent: number): void {
     this.ingest(provider, {
@@ -91,6 +205,8 @@ export class UsageManager {
    * recent signal by (source, confidence, recency).
    */
   resolve(provider: AgentId): UsageState {
+    // Manual override (including a manual force to a healthy state) wins over
+    // everything, so an operator can always re-enable a provider.
     const manual = this.manual.get(provider);
     if (manual && manual !== "auto") {
       const status = manual.toUpperCase() as UsageStatus;
@@ -103,6 +219,24 @@ export class UsageManager {
         resetAt: null,
         warning: `manual override: ${manual}`,
         updatedAt: nowIso(),
+      };
+    }
+
+    // An active cooldown forces UNAVAILABLE until its reset/backoff elapses, so we
+    // do not re-route work to (or re-probe) a rate-limited provider before reset.
+    const cooldown = this.activeCooldown(provider);
+    if (cooldown) {
+      return {
+        provider,
+        status: "UNAVAILABLE",
+        estimatedRemainingPercent: null,
+        source: cooldown.source,
+        confidence: cooldown.confidence,
+        resetAt: cooldown.resetAt ?? cooldown.availableAt,
+        warning:
+          cooldown.warning ??
+          `cooling down after ${cooldown.category}; available at ${cooldown.availableAt}`,
+        updatedAt: cooldown.createdAt,
       };
     }
 

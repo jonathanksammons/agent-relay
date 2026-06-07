@@ -60,6 +60,9 @@ importers:
       '@agent-relay/provider-codex':
         specifier: workspace:*
         version: link:../../packages/provider-codex
+      '@agent-relay/provider-fake':
+        specifier: workspace:*
+        version: link:../../packages/provider-fake
       '@agent-relay/shared':
         specifier: workspace:*
         version: link:../../packages/shared

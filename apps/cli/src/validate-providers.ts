@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { createClaudeProvider, claudeCliConfig } from "@agent-relay/provider-claude";
 import { createCodexProvider, codexCliConfig } from "@agent-relay/provider-codex";
-import { runAgent, buildSystemPrompt } from "@agent-relay/core";
+import { runAgent, buildSystemPrompt, isRecoverableProviderFailure } from "@agent-relay/core";
+import { activePersistedCooldown } from "@agent-relay/usage-manager";
 import type { AgentExecutionRequest, AgentId, AgentProvider, ImplementationResult, ReviewResult, RoleTransfer } from "@agent-relay/protocol";
 import { RoleTransfer as RoleTransferSchema } from "@agent-relay/protocol";
 import { newId, nowIso, redactString } from "@agent-relay/shared";
@@ -16,6 +17,26 @@ export interface ValidateProviderOptions {
   keepTemp: boolean;
   verbose: boolean;
   reportRoot?: string;
+  /**
+   * Strict mode: both real providers must complete their assigned stages. A
+   * provider rate limit yields PARTIAL — it is NOT silently converted into a
+   * same-provider test. This proves genuine cross-provider cooperation.
+   */
+  requireBoth?: boolean;
+  /**
+   * Resilient mode: if the reviewer becomes unavailable, fall back to the
+   * implementing provider for a (clearly-labelled) same-provider review, proving
+   * the production run can finish despite provider exhaustion.
+   */
+  allowFallback?: boolean;
+  /** Force live checks even if a provider is on a persisted cooldown. */
+  force?: boolean;
+  /** Path to the shared provider-cooldown file (gates live calls before reset). */
+  cooldownPath?: string;
+  /** Test seam: build providers (defaults to the real CLI adapters). */
+  makeProvider?: (id: AgentId) => AgentProvider;
+  /** Test seam: report a provider cooldown without reading the file. */
+  isOnCooldown?: (id: AgentId) => { availableAt: string; resetAt: string | null } | null;
 }
 
 const GOAL = "Implement an add(a, b) function in the existing module and make the provided test pass. Do not modify unrelated files.";
@@ -25,7 +46,8 @@ function selectedProviders(provider: ValidateProviderOptions["provider"]): Agent
   return [provider];
 }
 
-function providerFor(id: AgentId): AgentProvider {
+function providerFor(id: AgentId, make?: (id: AgentId) => AgentProvider): AgentProvider {
+  if (make) return make(id);
   if (id === "claude") return createClaudeProvider();
   if (id === "codex") return createCodexProvider();
   throw new Error(`unsupported provider ${id}`);
@@ -80,8 +102,8 @@ async function writeReport(root: string, report: unknown): Promise<string> {
   return p;
 }
 
-async function liveImplement(providerId: AgentId, repoPath: string): Promise<Record<string, unknown>> {
-  const provider = providerFor(providerId);
+async function liveImplement(providerId: AgentId, repoPath: string, make?: (id: AgentId) => AgentProvider): Promise<Record<string, unknown>> {
+  const provider = providerFor(providerId, make);
   const health = await provider.healthCheck();
   if (health.status === "missing" || health.status === "unauthenticated") {
     return { provider: providerId, status: "failed", category: health.status, detail: health.detail };
@@ -130,20 +152,27 @@ The JSON must match this ImplementationResult shape:
   };
 }
 
-async function liveReview(providerId: AgentId, repoPath: string): Promise<Record<string, unknown>> {
-  const provider = providerFor(providerId);
+async function liveReview(
+  providerId: AgentId,
+  repoPath: string,
+  opts: { make?: (id: AgentId) => AgentProvider; selfReview?: boolean } = {},
+): Promise<Record<string, unknown>> {
+  const provider = providerFor(providerId, opts.make);
   const health = await provider.healthCheck();
   if (health.status === "missing" || health.status === "unauthenticated") {
     return { provider: providerId, status: "failed", category: health.status, detail: health.detail };
   }
   const diff = spawnSync("git", ["diff"], { cwd: repoPath, encoding: "utf8" }).stdout.slice(0, 4000);
+  const selfNote = opts.selfReview
+    ? "\nNOTE: You implemented this change. This is a same-provider fallback review; search for defects rather than defend your work."
+    : "";
   const result = await runAgent<ReviewResult>({
     provider,
     role: "REVIEWER",
     expected: "ReviewResult",
     runId: "validation",
     taskId: "validation_add",
-    prompt: `Review this validation diff. Do not edit files.
+    prompt: `Review this validation diff. Do not edit files.${selfNote}
 Return exactly one raw JSON object with no markdown and no prose.
 The JSON must match this ReviewResult shape:
 {
@@ -169,6 +198,7 @@ ${diff}`,
     protocolValid: result.ok,
     errorCategory: result.errorCategory ?? null,
     usageSignals: result.usageSignals,
+    recoverable: isRecoverableProviderFailure(result.errorCategory),
   };
 }
 
@@ -196,27 +226,57 @@ export async function validateProviders(opts: ValidateProviderOptions): Promise<
     live: null,
   };
 
+  // Strict unless fallback is explicitly requested. We never silently convert a
+  // strict two-provider test into a same-provider test.
+  const validationMode = opts.allowFallback ? "resilient" : "strict";
+  report.validationMode = validationMode;
+
+  const cooldownPath =
+    opts.cooldownPath ??
+    (process.env.AGENT_RELAY_PROVIDER_CACHE_PATH
+      ? join(process.env.AGENT_RELAY_PROVIDER_CACHE_PATH, "..", "provider-cooldowns.json")
+      : join(process.cwd(), ".agent-relay", "provider-cooldowns.json"));
+  const onCooldown =
+    opts.isOnCooldown ?? ((id: AgentId) => activePersistedCooldown(cooldownPath, id));
+
   if (opts.mode === "live") {
+    const make = opts.makeProvider;
     const repoPath = await setupDisposableRepo();
     const live: Record<string, unknown> = {
+      validationMode,
       repoPath: opts.keepTemp ? repoPath : "(deleted)",
       providers,
       initialCommit: initialCommit(repoPath),
       initialCommitCreated: !!initialCommit(repoPath),
       attempts: [],
       finalVerification: null,
+      reviewIndependence: null,
+      overall: null,
       tempRepositoryCleaned: false,
     };
     try {
       if (providers.length === 1) {
-        (live.attempts as unknown[]).push(await liveImplement(providers[0]!, repoPath));
-        live.finalVerification = runFinalVerification(repoPath);
+        const p = providers[0]!;
+        const cd = opts.force ? null : onCooldown(p);
+        if (cd) {
+          live.overall = "pending_provider_availability";
+          (live.attempts as unknown[]).push({ provider: p, status: "skipped_provider_unavailable", availableAt: cd.availableAt, resetAt: cd.resetAt });
+        } else {
+          (live.attempts as unknown[]).push(await liveImplement(p, repoPath, make));
+          live.finalVerification = runFinalVerification(repoPath);
+          live.overall = "completed";
+        }
       } else {
         const implementer = providers[0]!;
         const reviewer = providers[1]!;
-        const implementation = await liveImplement(implementer, repoPath);
+        const implementation = await liveImplement(implementer, repoPath, make);
         (live.attempts as unknown[]).push(implementation);
-        if (implementation.status === "passed") {
+        if (implementation.status !== "passed") {
+          live.roleTransfer = null;
+          live.bothProviderHandoff = "skipped: implementer did not complete successfully";
+          live.finalVerification = runFinalVerification(repoPath);
+          live.overall = "failed";
+        } else {
           const transfer: RoleTransfer = RoleTransferSchema.parse({
             transferId: newId("transfer"),
             taskId: "validation_add",
@@ -234,14 +294,48 @@ export async function validateProviders(opts: ValidateProviderOptions): Promise<
             recommendedNextAction: "Review the diff without modifying files.",
           });
           live.roleTransfer = transfer;
-          const review = await liveReview(reviewer, repoPath);
-          (live.attempts as unknown[]).push(review);
-          live.finalVerification = runFinalVerification(repoPath);
-          live.bothProviderHandoff = review.status === "passed" ? "completed" : "review_failed_after_handoff";
-        } else {
-          live.roleTransfer = null;
-          live.bothProviderHandoff = "skipped: implementer did not complete successfully";
-          live.finalVerification = runFinalVerification(repoPath);
+
+          // Gate the live reviewer call on its persisted cooldown so we never
+          // spend a paid call before a reported reset (unless forced).
+          const reviewerCooldown = opts.force ? null : onCooldown(reviewer);
+          if (reviewerCooldown) {
+            (live.attempts as unknown[]).push({ provider: reviewer, status: "skipped_provider_unavailable", availableAt: reviewerCooldown.availableAt, resetAt: reviewerCooldown.resetAt });
+            if (validationMode === "strict") {
+              live.bothProviderHandoff = "review_pending_provider_availability";
+              live.overall = "pending_provider_availability";
+              live.reviewIndependence = "pending";
+            } else {
+              const fb = await liveReview(implementer, repoPath, { make, selfReview: true });
+              (live.attempts as unknown[]).push(fb);
+              live.finalVerification = runFinalVerification(repoPath);
+              live.reviewIndependence = "same_provider_fallback";
+              live.bothProviderHandoff = "completed_via_same_provider_fallback";
+              live.overall = fb.status === "passed" ? "completed_with_fallback" : "failed";
+            }
+          } else {
+            const review = await liveReview(reviewer, repoPath, { make });
+            (live.attempts as unknown[]).push(review);
+            if (review.status === "passed") {
+              live.finalVerification = runFinalVerification(repoPath);
+              live.reviewIndependence = "independent";
+              live.bothProviderHandoff = "completed";
+              live.overall = "completed";
+            } else if (validationMode === "strict") {
+              // Strict: a rate-limited reviewer yields PARTIAL — do NOT fall back.
+              live.finalVerification = runFinalVerification(repoPath);
+              live.reviewIndependence = "independent_attempted_failed";
+              live.bothProviderHandoff = "review_failed_after_handoff";
+              live.overall = review.recoverable ? "partial" : "failed";
+            } else {
+              // Resilient: fall back to the implementer for same-provider review.
+              const fb = await liveReview(implementer, repoPath, { make, selfReview: true });
+              (live.attempts as unknown[]).push(fb);
+              live.finalVerification = runFinalVerification(repoPath);
+              live.reviewIndependence = "same_provider_fallback";
+              live.bothProviderHandoff = "completed_via_same_provider_fallback";
+              live.overall = fb.status === "passed" ? "completed_with_fallback" : "failed";
+            }
+          }
         }
       }
     } finally {
@@ -251,6 +345,7 @@ export async function validateProviders(opts: ValidateProviderOptions): Promise<
       }
     }
     report.live = live;
+    report.overall = live.overall ?? null;
   }
 
   const reportPath = await writeReport(reportRoot, report);

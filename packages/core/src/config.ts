@@ -54,6 +54,15 @@ export const AgentRelayConfig = z.object({
         })
         .default({}),
       providerProbeCacheMinutes: z.number().int().positive().default(30),
+      // Cooldown applied to a provider after a recoverable failure (rate limit,
+      // capacity, auth-session loss) when no reset time is reported. Exponential.
+      cooldown: z
+        .object({
+          baseSeconds: z.number().int().positive().default(60),
+          maxSeconds: z.number().int().positive().default(3600),
+          multiplier: z.number().positive().default(2),
+        })
+        .default({}),
       claude: z
         .object({
           mode: ProviderMode.default("auto"),
@@ -66,6 +75,18 @@ export const AgentRelayConfig = z.object({
           preserveReserveFor: z.array(z.string()).default([]),
         })
         .default({}),
+    })
+    .default({}),
+  // Self-review / cross-provider review policy (role-failure fallback).
+  review: z
+    .object({
+      // Prefer a review by a provider that did NOT implement the work.
+      preferIndependentProvider: z.boolean().default(true),
+      // Permit same-provider review when no independent provider is available.
+      allowSameProviderFallback: z.boolean().default(true),
+      // Require independent review (blocks completion if unavailable). Default off:
+      // production runs do not block solely because independent review was unavailable.
+      requireIndependentProvider: z.boolean().default(false),
     })
     .default({}),
   completion: z

@@ -249,7 +249,7 @@ async function load(){
   q("verification").innerHTML = table(s.verificationResults, [['Verifier', r=>r.verifierId], ['Status', r=>r.status], ['Exit', r=>r.exitCode], ['Summary', r=>r.stderrSummary || r.stdoutSummary]]);
   q("findings").innerHTML = table(s.findings, [['Severity', r=>r.severity], ['File', r=>r.file], ['Resolved', r=>r.resolved ? 'yes' : 'no'], ['Required change', r=>r.requiredChange]]);
   q("providers").innerHTML = table(s.providerHealth || [], [['Provider', r=>r.id], ['Executable', r=>r.executableReady === false ? 'missing' : 'ready'], ['Authentication', r=>r.authenticationReady ? 'authenticated' : 'not verified'], ['Evidence', r=>r.authenticationEvidence || 'unknown'], ['Last verified', r=>r.lastAuthenticatedAt || 'never'], ['Confidence', r=>r.authenticationConfidence || 'low']]);
-  q("usage").innerHTML = table(s.usage, [['Provider', r=>r.provider], ['Status', r=>r.status], ['Estimate', r=>r.estimatedRemainingPercent == null ? 'n/a' : '~'+r.estimatedRemainingPercent+'%'], ['Source', r=>r.source+' / '+r.confidence], ['Warning', r=>r.warning || '']]);
+  q("usage").innerHTML = table(s.usage, [['Provider', r=>r.provider], ['Status', r=>r.status], ['Estimate', r=>r.estimatedRemainingPercent == null ? 'n/a' : '~'+r.estimatedRemainingPercent+'%'], ['Source', r=>r.source+' / '+r.confidence], ['Reset/Available', r=>r.resetAt || '-'], ['Warning', r=>r.warning || '']]);
   q("transfers").innerHTML = table(s.roleTransfers, [['Task', r=>r.taskId], ['From', r=>r.fromAgent], ['To', r=>r.toAgent], ['Reason', r=>r.reason], ['Checkpoint', r=>r.checkpointRef || '-']]);
   q("report").textContent = s.reports.final || s.reports.deferred || 'No final report yet.';
 }

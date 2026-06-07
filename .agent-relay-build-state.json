@@ -62,7 +62,22 @@
       ]
     }
   ],
-  "testStatus": { "files": 15, "tests": 79, "passing": 79, "typecheck": "clean" },
+  "milestones": [
+    {
+      "id": "m-role-failure-fallback",
+      "name": "Role-failure fallback + self-review policy + strict/resilient validation + cooldown/reset",
+      "status": "done",
+      "completedOn": "2026-06-07",
+      "details": [
+        "Recoverable provider failures (rate limit, usage exhausted, capacity, unavailable, timeout, lost auth) trigger automatic reassignment to the best remaining capable provider with a structured RoleTransfer; completed work is not restarted and verified criteria are preserved.",
+        "Self-review policy: review prefers an independent provider; same-provider review is a clearly-labelled fallback (reviewIndependence=same_provider_fallback, confidence lowered to medium) and is never described as independent.",
+        "Cooldown/reset: provider-reported reset is authoritative else exponential backoff; persisted to a usage snapshot and a shared provider-cooldowns.json (survives restart, shown in dashboard, gates live validation); manual `providers check --force` clears it.",
+        "validate-providers gains strict (--require-both: rate limit => PARTIAL, never silently same-provider) and resilient (--allow-fallback: same-provider fallback completes) modes, with fixture-backed tests and live-Codex cooldown gating.",
+        "Both-providers-unavailable pauses durably (PAUSED + checkpoint) instead of looping."
+      ]
+    }
+  ],
+  "testStatus": { "files": 17, "tests": 93, "passing": 93, "typecheck": "clean" },
   "knownIssues": [
     "Real Claude/Codex adapters implement a documented non-interactive contract, are exercised via mocked spawners, and can be validated with opt-in dry-run/live provider validation. Provider readiness supports persisted CLI sessions through explicit cached probes; live validation is not part of CI and can fail honestly when provider quota is unavailable. CLI flags are isolated per adapter and overridable via env (CLAUDE_CLI/CODEX_CLI/*_ARGS).",
     "Dashboard is a lightweight local HTTP/HTML UI, not a packaged desktop shell or large front-end application.",

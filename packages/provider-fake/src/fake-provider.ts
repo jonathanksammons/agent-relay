@@ -15,8 +15,9 @@ import { nowIso } from "@agent-relay/shared";
  * tell it apart. No network, no paid calls.
  */
 export interface FakeResponse {
-  /** Raw structured payload text the agent "returns" (validated downstream). */
-  raw: string;
+  /** Raw structured payload text the agent "returns" (validated downstream).
+   *  Optional for error/rate-limit responses that never reach `completed`. */
+  raw?: string;
   /** Optional filesystem/side effect performed when this execution runs. */
   sideEffect?: (req: AgentExecutionRequest) => Promise<void> | void;
   /** Optional usage warning event to emit mid-execution. */
@@ -121,7 +122,7 @@ export class FakeProvider implements AgentProvider {
       yield evt({ type: "tool_use", message: "applied side effect" });
     }
 
-    yield evt({ type: "completed", raw: response.raw });
+    yield evt({ type: "completed", raw: response.raw ?? "" });
   }
 
   async cancel(executionId: string): Promise<void> {

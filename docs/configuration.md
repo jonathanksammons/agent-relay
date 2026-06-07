@@ -25,12 +25,21 @@ usage:
     reservePercent: 15
     unavailablePercent: 5
   providerProbeCacheMinutes: 30
+  cooldown:                             # applied after a recoverable failure with no reset time
+    baseSeconds: 60
+    maxSeconds: 3600
+    multiplier: 2
   claude:
     mode: auto                          # auto | healthy | constrained | reserve | unavailable
     preserveReserveFor: [architecture_deadlock, critical_review, final_audit]
   codex:
     mode: auto
     preserveReserveFor: [difficult_code_repair, final_build_repair]
+
+review:                                 # cross-provider review / role-failure fallback
+  preferIndependentProvider: true       # review by a provider that did not implement
+  allowSameProviderFallback: true       # permit same-provider review when none independent
+  requireIndependentProvider: false     # do not block completion if independent review unavailable
 
 completion:
   allowDeferredAuditItems: true

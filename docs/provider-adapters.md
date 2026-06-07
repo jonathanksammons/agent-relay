@@ -80,3 +80,17 @@ With `--provider both`, live mode uses one provider as implementer and the other
 with a structured `RoleTransfer` handoff. Live failures are reported honestly as missing
 executable, unauthenticated, rate limited, timeout, malformed structured output, process
 failure, permission denial, or verification failure.
+
+Two `--provider both` modes (they are never silently interchanged):
+
+- `--require-both` (**strict**): both real providers must complete their assigned stages. A
+  rate-limited reviewer yields `overall: partial` with
+  `reviewIndependence: independent_attempted_failed` — it proves genuine cross-provider handoff.
+- `--allow-fallback` (**resilient**): if the reviewer becomes unavailable, the implementer
+  performs a labelled same-provider review (`reviewIndependence: same_provider_fallback`,
+  `overall: completed_with_fallback`) — it proves the production run finishes despite exhaustion.
+
+A live reviewer call is **skipped** when that provider is on a persisted cooldown (until its
+reported reset) unless `--force` is given; the report records `pending_provider_availability`
+rather than spending a paid call. Fixture-backed strict/resilient runs (tests) are never labelled
+as live.

@@ -10,6 +10,7 @@
     "@agent-relay/git-manager": "workspace:*",
     "@agent-relay/usage-manager": "workspace:*",
     "@agent-relay/provider-claude": "workspace:*",
+    "@agent-relay/provider-fake": "workspace:*",
     "@agent-relay/provider-codex": "workspace:*",
     "@agent-relay/provider-cli": "workspace:*",
     "@agent-relay/protocol": "workspace:*",

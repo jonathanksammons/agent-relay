@@ -736,6 +736,32 @@ export class Store {
     return id;
   }
 
+  // ---- decisions (audit trail: review independence, fallbacks, etc.) ----
+  recordDecision(runId: string, summary: string, rationale?: string | null): string {
+    const id = newId("dec");
+    this.db.run("INSERT INTO decisions (id, run_id, summary, rationale, created_at) VALUES (?,?,?,?,?)", [
+      id,
+      runId,
+      summary,
+      rationale ?? null,
+      nowIso(),
+    ]);
+    return id;
+  }
+
+  listDecisions(runId: string): Array<{ id: string; summary: string; rationale: string | null; createdAt: string }> {
+    const rows = this.db.all<Record<string, unknown>>(
+      "SELECT * FROM decisions WHERE run_id=? ORDER BY created_at, id",
+      [runId],
+    );
+    return rows.map((r) => ({
+      id: r.id as string,
+      summary: r.summary as string,
+      rationale: (r.rationale as string) ?? null,
+      createdAt: r.created_at as string,
+    }));
+  }
+
   // ---- permission requests ----
   recordPermission(input: {
     runId: string;

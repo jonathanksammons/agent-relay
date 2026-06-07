@@ -239,6 +239,7 @@ export async function createDaemonServer(options: DaemonServerOptions): Promise<
       repoPath,
       logger: log,
       signal: controller.signal,
+      cooldownPath: join(repoPath, ".agent-relay", "provider-cooldowns.json"),
     });
     const promise = (async () => {
       try {

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { existsSync, mkdirSync, openSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { GitManager } from "@agent-relay/git-manager";
-import { UsageManager } from "@agent-relay/usage-manager";
+import { UsageManager, activePersistedCooldown, clearPersistedCooldown } from "@agent-relay/usage-manager";
 import { isTerminal } from "@agent-relay/core";
 import { createClaudeProvider } from "@agent-relay/provider-claude";
 import { createCodexProvider } from "@agent-relay/provider-codex";
@@ -30,7 +30,9 @@ Commands:
   dashboard --repo <path> [--port <n>]     Start the local web dashboard
   daemon    start|run|stop|status|logs     Manage the local daemon for a repo
   validate-providers [--dry-run|--live]     Validate real provider adapter paths
-            [--provider claude|codex|both] [--keep-temp] [--verbose]
+            [--provider claude|codex|both]   strict: --require-both (rate limit => PARTIAL)
+            [--require-both|--allow-fallback] resilient: --allow-fallback (same-provider fallback)
+            [--force] [--keep-temp] [--verbose]
   providers status                        Show cached provider readiness
   providers check --provider <p> [--force] Check provider readiness explicitly
   usage     --repo <path>                 Show current usage estimates (labeled)
@@ -115,6 +117,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         provider,
         keepTemp: hasFlag(argv, "keep-temp"),
         verbose: hasFlag(argv, "verbose"),
+        requireBoth: hasFlag(argv, "require-both"),
+        allowFallback: hasFlag(argv, "allow-fallback"),
+        force: hasFlag(argv, "force"),
+        cooldownPath: join(repoPath, ".agent-relay", "provider-cooldowns.json"),
       });
       console.log(`Provider validation report: ${result.reportPath}`);
       if (mode === "dry-run" || hasFlag(argv, "verbose")) {
@@ -221,7 +227,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
       if (sub === "check") {
         const force = hasFlag(argv, "force");
+        const cooldownPath = join(repoPath, ".agent-relay", "provider-cooldowns.json");
         for (const id of selectedProviderIds(arg(argv, "provider"))) {
+          // A forced manual check clears any persisted cooldown so routing can resume.
+          if (force) clearPersistedCooldown(cooldownPath, id);
+          const cd = force ? null : activePersistedCooldown(cooldownPath, id);
+          if (cd) {
+            console.log(`${id}: on cooldown until ${cd.availableAt}${cd.resetAt ? ` (reported reset ${cd.resetAt})` : ""}; not probing. Use --force to recheck now.`);
+            continue;
+          }
           const provider = providers.get(id)!;
           const h = provider.checkReadiness
             ? await provider.checkReadiness({ allowLiveProbe: true, force })

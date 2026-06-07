@@ -144,3 +144,22 @@ export function selectProvider(
 export function shouldHandOff(usage: UsageState): boolean {
   return usage.status === "RESERVE" || usage.status === "UNAVAILABLE";
 }
+
+/**
+ * Provider error categories that should trigger role-failure fallback to another
+ * capable provider rather than failing the run. These are availability problems,
+ * not defects in the work: rate limiting, usage exhaustion, capacity, provider
+ * unavailability, request timeout, or a lost authentication session.
+ */
+export const RECOVERABLE_PROVIDER_FAILURES: ReadonlySet<string> = new Set([
+  "provider_rate_limit",
+  "provider_usage_exhausted",
+  "provider_capacity",
+  "provider_unavailable",
+  "provider_timeout",
+  "provider_auth",
+]);
+
+export function isRecoverableProviderFailure(category: string | undefined | null): boolean {
+  return !!category && RECOVERABLE_PROVIDER_FAILURES.has(category);
+}
