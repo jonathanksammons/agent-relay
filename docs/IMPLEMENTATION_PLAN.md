@@ -1,0 +1,52 @@
+# Agent Relay — Implementation Plan
+
+This plan tracks the phased build. Live status is mirrored in
+`.agent-relay-build-state.json` at the repo root.
+
+## Architecture at a glance
+
+A pnpm monorepo with a provider-neutral orchestration core and pluggable adapters.
+
+```
+packages/
+  shared            ids, time, structured logging, secret redaction, typed errors
+  protocol          Zod schemas (the agent protocol A–I), enums, AgentProvider interface, validation+repair
+  persistence       node:sqlite wrapper, migrations, repositories (authoritative runtime state)
+  core              state machine, run controller, scheduler, role prompts, completion policy,
+                    permission engine, context-free agent runner, Orchestrator (the §16 loop)
+  verifier          deterministic command runner, log reduction, failure-signature detection
+  git-manager       repo checks, run branches, checkpoints, diffs, restore, stash
+  usage-manager     multi-source usage state, thresholds, manual overrides
+  context-manager   compact, budgeted task-context bundle with protected sections
+  provider-cli      shared CLI-adapter base + injectable spawner (for mocked-process tests)
+  provider-claude   Claude Code adapter
+  provider-codex    Codex adapter
+  provider-fake     deterministic scriptable adapter for tests
+apps/
+  cli               command surface (init/doctor/start/status/providers/usage/config/audit)
+  daemon            (scaffold) long-running supervisor around the tested core
+  dashboard         (not yet implemented) local web UI
+```
+
+## Phases
+
+- **Phase 1 — Foundation (DONE):** monorepo, protocol schemas, SQLite persistence + migrations,
+  durable state machine, fake provider, verifier, git manager, and tests.
+- **Phase 2 — Adapters (DONE for logic):** Claude + Codex CLI adapters on a shared base with
+  availability/auth detection, streaming events, usage-warning capture, error classification,
+  cancellation, timeout. Exercised with mocked processes. `doctor` command.
+- **Phase 3 — Routing (DONE):** usage manager (multi-source, labeled), usage-aware scheduler,
+  role reversal with checkpoint + RoleTransfer, context compaction, failure-signature detection.
+- **Phase 4 — UI (PARTIAL):** CLI run control + audit implemented. Daemon supervisor scaffolded;
+  web dashboard not yet implemented (CLI + durable JSON/SQLite state is the current UI).
+- **Phase 5 — Validation/docs (DONE for core):** end-to-end fake-provider run, documentation,
+  Windows verification.
+
+## Known gaps / honest status
+
+- The web **dashboard** is not built; the CLI and report files are the interface.
+- The **daemon** auto-resume supervisor is scaffolded around the tested Orchestrator; the
+  Orchestrator itself (the hard part) is implemented and covered by the E2E test.
+- Real Claude/Codex adapters are implemented against a documented non-interactive contract and
+  tested with mocked processes; they are not validated against live paid CLIs in CI. CLI flags
+  are isolated in each adapter and overridable via env.

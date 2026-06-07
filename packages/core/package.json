@@ -1,0 +1,20 @@
+{
+  "name": "@agent-relay/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@agent-relay/protocol": "workspace:*",
+    "@agent-relay/persistence": "workspace:*",
+    "@agent-relay/shared": "workspace:*",
+    "@agent-relay/verifier": "workspace:*",
+    "@agent-relay/git-manager": "workspace:*",
+    "@agent-relay/usage-manager": "workspace:*",
+    "@agent-relay/context-manager": "workspace:*",
+    "zod": "^3.24.1"
+  }
+}

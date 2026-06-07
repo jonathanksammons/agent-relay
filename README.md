@@ -1,0 +1,122 @@
+# Agent Relay
+
+**Agent Relay** is a local, multi-agent software-development orchestrator. You give it
+one high-level goal and a Git repository; it coordinates **Claude Code** and **OpenAI
+Codex** to plan, implement, test, review, repair, and verify the work — without you
+relaying messages between the two agents by hand.
+
+The orchestrator owns the **roles**. Models do not. Claude and Codex each have a
+preferred set of roles, but either can perform any role, and Agent Relay reverses
+roles automatically when one provider runs low on usage or becomes unavailable.
+
+## What it does
+
+- Turns a goal into structured **acceptance criteria** and a dependency-aware **task board**.
+- Invokes Claude Code and Codex programmatically (non-interactive CLI).
+- Assigns one agent to implementation and another to review/planning — and swaps them
+  dynamically based on usage.
+- Runs deterministic **builds, tests, linters, formatters, type checks** independently
+  of either AI provider.
+- Sends failures back to an available agent for repair, with repeated-failure detection.
+- **Defers** visual/manual/human checks instead of blocking, and records exact audit steps.
+- Persists all state in SQLite so interrupted runs resume safely.
+- Produces a final audit package (`.agent-relay/reports/`).
+
+## What it does NOT do
+
+- It does not push to remotes, merge, deploy, publish packages, mutate secrets, or change
+  infrastructure. Those are denied or require approval by policy (see
+  [docs/security-and-permissions.md](docs/security-and-permissions.md)).
+- It does not claim a visual/manual criterion "passed" when it was never observed.
+- It does not show an invented exact usage percentage. Provider subscription usage often
+  does **not** expose a precise number; every usage value is labeled with its **source**
+  and **confidence** (see [docs/usage-routing.md](docs/usage-routing.md)).
+- It is not a Claude-only or Codex-only plugin. The core is provider-neutral.
+
+## Requirements
+
+- **Node.js 22+** (uses the built-in `node:sqlite`; no native compilation).
+- **pnpm 10+**, **git**.
+- **Claude Code CLI** and/or **Codex CLI** installed and authenticated for real runs.
+  (Fake provider is used for tests; no paid calls are needed for development.)
+
+## Setup
+
+```bash
+pnpm install
+pnpm typecheck
+pnpm test
+```
+
+## Starting a run
+
+```bash
+# 1. Scaffold config in your project
+node apps/cli/bin/agent-relay.mjs init --repo "C:\Users\name\Documents\project"
+
+# 2. Check your environment & providers
+node apps/cli/bin/agent-relay.mjs doctor --repo "C:\Users\name\Documents\project"
+
+# 3. Start a run
+node apps/cli/bin/agent-relay.mjs start \
+  --repo "C:\Users\name\Documents\project" \
+  --goal-file goal.md
+```
+
+Other commands: `status`, `providers`, `usage`, `config`, `audit`. Run with no args for help.
+
+> Tip: after `pnpm install` you can also use the linked `agent-relay` bin directly.
+
+## Authentication expectations
+
+Agent Relay never reads or logs secret values. It only checks for the **presence** of
+provider auth (e.g. `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` for Claude,
+`OPENAI_API_KEY` for Codex) or a logged-in CLI. Secrets are redacted before any log or
+database write.
+
+## Role reversal
+
+The normal arrangement is Claude = planner/reviewer/analyst/auditor, Codex =
+implementer/repairer. When the active agent enters **RESERVE** or **UNAVAILABLE**, Agent
+Relay finishes the current atomic step, creates a Git checkpoint, generates a structured
+**RoleTransfer**, compacts context, and assigns the alternate agent — continuing without
+asking you. The incoming agent is explicitly instructed to **continue, not restart**.
+See [docs/usage-routing.md](docs/usage-routing.md).
+
+## Usage-estimation limitations
+
+Exact subscription balances are frequently unavailable from providers. Agent Relay
+combines multiple signals (provider data, rate-limit responses, CLI warnings, local
+estimates, manual overrides) and always labels each value with source + confidence. A
+local estimate is never presented as an exact provider balance.
+
+## Deferred human verification
+
+By default `humanVerificationMode: deferred`. Visual/manual criteria (e.g. "the camera
+feels smooth", "the layout looks right") are recorded as **DeferredAuditItem**s with exact
+manual steps and continue without blocking. A run can finish in
+`COMPLETED_WITH_DEFERRED_AUDIT`. See [docs/deferred-audits.md](docs/deferred-audits.md).
+
+## Resuming an interrupted run
+
+State is durable in `.agent-relay/state.sqlite`. The last persisted state is authoritative;
+non-idempotent operations are not auto-replayed after a crash. See
+[docs/recovery.md](docs/recovery.md).
+
+## Documentation
+
+- [docs/architecture.md](docs/architecture.md)
+- [docs/state-machine.md](docs/state-machine.md)
+- [docs/provider-adapters.md](docs/provider-adapters.md)
+- [docs/usage-routing.md](docs/usage-routing.md)
+- [docs/security-and-permissions.md](docs/security-and-permissions.md)
+- [docs/recovery.md](docs/recovery.md)
+- [docs/windows-setup.md](docs/windows-setup.md)
+- [docs/configuration.md](docs/configuration.md)
+- [docs/deferred-audits.md](docs/deferred-audits.md)
+- [docs/development.md](docs/development.md)
+- [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
+
+## License
+
+Internal project scaffold. No license granted yet.

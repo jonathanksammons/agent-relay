@@ -1,0 +1,55 @@
+import { CliAgentProvider, type CliProviderConfig, type SpawnFn } from "@agent-relay/provider-cli";
+import type { UsageState } from "@agent-relay/protocol";
+
+/**
+ * Codex adapter (spec §9). Uses the Codex CLI in non-interactive exec mode.
+ * CLI flags are isolated here and overridable via env:
+ *
+ *   CODEX_CLI         executable (default "codex")
+ *   CODEX_CLI_ARGS    extra args, space-separated
+ *
+ * Non-interactive contract: prompt on stdin, structured JSON expected on stdout.
+ * We do not depend on interactive terminal behavior being stable.
+ */
+export function codexCliConfig(env: NodeJS.ProcessEnv = process.env): CliProviderConfig {
+  const executable = env.CODEX_CLI || "codex";
+  const extra = (env.CODEX_CLI_ARGS || "").split(" ").filter(Boolean);
+  return {
+    id: "codex",
+    // `exec` is Codex's non-interactive subcommand; `-` reads the prompt from stdin.
+    executable,
+    buildArgs: () => ({ args: ["exec", "--skip-git-repo-check", ...extra, "-"] }),
+    versionArgs: ["--version"],
+    authEnvVars: ["OPENAI_API_KEY", "CODEX_API_KEY"],
+    parseUsageWarning(line: string): Partial<UsageState> | null {
+      const l = line.toLowerCase();
+      if (/rate limit|quota|usage limit|too many requests|429/.test(l)) {
+        const reset = /retry after (\d+)/i.exec(line)?.[1];
+        return {
+          provider: "codex",
+          source: "rate_limit_header",
+          confidence: "medium",
+          status: /exceeded|reached/.test(l) ? "UNAVAILABLE" : "CONSTRAINED",
+          estimatedRemainingPercent: null,
+          warning: line.slice(0, 200),
+          resetAt: reset ? new Date(Date.now() + Number(reset) * 1000).toISOString() : null,
+        };
+      }
+      return null;
+    },
+    classifyError(code, stderr) {
+      const s = stderr.toLowerCase();
+      if (/rate limit|429|quota|too many requests/.test(s)) return "provider_rate_limit";
+      if (/unauthor|forbidden|401|403|api key|not logged in/.test(s)) return "provider_auth";
+      if (/timed out|timeout/.test(s)) return "provider_timeout";
+      return "provider_process";
+    },
+    capabilities: { usageObservability: "rate_limit_header" },
+  };
+}
+
+export function createCodexProvider(spawn?: SpawnFn, env: NodeJS.ProcessEnv = process.env): CliAgentProvider {
+  return new CliAgentProvider(codexCliConfig(env), spawn, env);
+}
+
+export { CliAgentProvider } from "@agent-relay/provider-cli";

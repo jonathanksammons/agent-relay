@@ -1,0 +1,19 @@
+{
+  "name": "@agent-relay/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "agent-relay": "./bin/agent-relay.mjs" },
+  "dependencies": {
+    "@agent-relay/core": "workspace:*",
+    "@agent-relay/persistence": "workspace:*",
+    "@agent-relay/git-manager": "workspace:*",
+    "@agent-relay/usage-manager": "workspace:*",
+    "@agent-relay/provider-claude": "workspace:*",
+    "@agent-relay/provider-codex": "workspace:*",
+    "@agent-relay/provider-cli": "workspace:*",
+    "@agent-relay/protocol": "workspace:*",
+    "@agent-relay/shared": "workspace:*",
+    "yaml": "^2.6.1"
+  }
+}

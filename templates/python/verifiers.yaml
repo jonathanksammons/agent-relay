@@ -1,0 +1,20 @@
+# Python verifier preset — paste into .agent-relay/config.yaml under `verifiers:`.
+verifiers:
+  - id: tests
+    command: pytest
+    args: ["-q"]
+    kind: unit_test
+    required: true
+    timeoutSeconds: 600
+  - id: typecheck
+    command: mypy
+    args: ["."]
+    kind: typecheck
+    required: false
+    timeoutSeconds: 300
+  - id: lint
+    command: ruff
+    args: ["check", "."]
+    kind: lint
+    required: false
+    timeoutSeconds: 180

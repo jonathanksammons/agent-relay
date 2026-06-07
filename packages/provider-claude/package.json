@@ -1,0 +1,13 @@
+{
+  "name": "@agent-relay/provider-claude",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@agent-relay/protocol": "workspace:*",
+    "@agent-relay/provider-cli": "workspace:*",
+    "@agent-relay/shared": "workspace:*"
+  }
+}

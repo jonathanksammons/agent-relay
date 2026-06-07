@@ -1,0 +1,16 @@
+{
+  "name": "@agent-relay/daemon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@agent-relay/core": "workspace:*",
+    "@agent-relay/persistence": "workspace:*",
+    "@agent-relay/git-manager": "workspace:*",
+    "@agent-relay/usage-manager": "workspace:*",
+    "@agent-relay/provider-claude": "workspace:*",
+    "@agent-relay/provider-codex": "workspace:*",
+    "@agent-relay/protocol": "workspace:*",
+    "@agent-relay/shared": "workspace:*"
+  }
+}

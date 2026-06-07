@@ -1,0 +1,20 @@
+# Node/TypeScript verifier preset — paste into .agent-relay/config.yaml under `verifiers:`.
+verifiers:
+  - id: typecheck
+    command: pnpm
+    args: ["typecheck"]
+    kind: typecheck
+    required: true
+    timeoutSeconds: 300
+  - id: tests
+    command: pnpm
+    args: ["test"]
+    kind: unit_test
+    required: true
+    timeoutSeconds: 600
+  - id: lint
+    command: pnpm
+    args: ["lint"]
+    kind: lint
+    required: false
+    timeoutSeconds: 180

@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": false,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "declaration": true,
+    "sourceMap": true,
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": false,
+    "baseUrl": ".",
+    "paths": {
+      "@agent-relay/shared": ["packages/shared/src/index.ts"],
+      "@agent-relay/protocol": ["packages/protocol/src/index.ts"],
+      "@agent-relay/persistence": ["packages/persistence/src/index.ts"],
+      "@agent-relay/core": ["packages/core/src/index.ts"],
+      "@agent-relay/verifier": ["packages/verifier/src/index.ts"],
+      "@agent-relay/git-manager": ["packages/git-manager/src/index.ts"],
+      "@agent-relay/context-manager": ["packages/context-manager/src/index.ts"],
+      "@agent-relay/usage-manager": ["packages/usage-manager/src/index.ts"],
+      "@agent-relay/provider-fake": ["packages/provider-fake/src/index.ts"],
+      "@agent-relay/provider-cli": ["packages/provider-cli/src/index.ts"],
+      "@agent-relay/provider-claude": ["packages/provider-claude/src/index.ts"],
+      "@agent-relay/provider-codex": ["packages/provider-codex/src/index.ts"]
+    }
+  }
+}

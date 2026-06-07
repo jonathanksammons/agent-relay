@@ -1,0 +1,71 @@
+{
+  "project": "agent-relay",
+  "schemaVersion": 1,
+  "updatedAt": "2026-06-06",
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "Foundation: monorepo, protocol, persistence, state machine, fake provider, verifier, git manager, tests",
+      "status": "in_progress",
+      "tasks": [
+        { "id": "p1-monorepo", "title": "pnpm workspace + tsconfig + vitest scaffolding", "status": "done" },
+        { "id": "p1-shared", "title": "shared: ids, time, logging, secret redaction, errors", "status": "done" },
+        { "id": "p1-protocol", "title": "protocol: Zod schemas A-I, run states, roles, provider interface", "status": "done" },
+        { "id": "p1-persistence", "title": "persistence: node:sqlite wrapper + migrations + repositories", "status": "done" },
+        { "id": "p1-state-machine", "title": "core: durable state machine with transition guards", "status": "done" },
+        { "id": "p1-fake-provider", "title": "provider-fake: deterministic scripted adapter", "status": "done" },
+        { "id": "p1-verifier", "title": "verifier: command runner, log reduction, failure signatures", "status": "done" },
+        { "id": "p1-git", "title": "git-manager: repo checks, branch, checkpoint, diff, restore", "status": "done" },
+        { "id": "p1-tests", "title": "Vitest unit/integration tests for the above", "status": "done" }
+      ]
+    },
+    {
+      "id": "phase-2",
+      "name": "Real provider adapters + doctor + structured execution + cancel/timeout",
+      "status": "in_progress",
+      "tasks": [
+        { "id": "p2-doctor", "title": "doctor command (env/tooling/migration checks)", "status": "done" },
+        { "id": "p2-cli-base", "title": "shared CLI provider base + injectable spawner", "status": "done" },
+        { "id": "p2-claude", "title": "Claude Code adapter (CLI non-interactive + parsing, mocked-process tests)", "status": "done" },
+        { "id": "p2-codex", "title": "Codex adapter (CLI non-interactive + parsing, mocked-process tests)", "status": "done" }
+      ]
+    },
+    {
+      "id": "phase-3",
+      "name": "Usage manager, dynamic routing, role reversal, context compaction, failure signatures",
+      "status": "in_progress",
+      "tasks": [
+        { "id": "p3-usage", "title": "usage-manager: multi-source usage state + thresholds", "status": "done" },
+        { "id": "p3-routing", "title": "scheduler: usage-aware role scoring + reversal decisions", "status": "done" },
+        { "id": "p3-context", "title": "context-manager: compact task context bundle + limits", "status": "done" },
+        { "id": "p3-handoff", "title": "role-transfer handoff generation", "status": "partial" }
+      ]
+    },
+    {
+      "id": "phase-4",
+      "name": "CLI + dashboard + run control + audit",
+      "status": "in_progress",
+      "tasks": [
+        { "id": "p4-cli", "title": "CLI command surface (init/doctor/start/status/providers/usage/config/audit)", "status": "done" },
+        { "id": "p4-daemon", "title": "daemon supervisor that resumes non-terminal runs", "status": "partial" },
+        { "id": "p4-dashboard", "title": "local web dashboard", "status": "not_started" }
+      ]
+    },
+    {
+      "id": "phase-5",
+      "name": "E2E validation, docs, packaging, Windows setup",
+      "status": "done",
+      "tasks": [
+        { "id": "p5-e2e", "title": "fake-provider end-to-end orchestration test", "status": "done" },
+        { "id": "p5-docs", "title": "README + docs/* (architecture, state-machine, adapters, routing, security, recovery, windows, config, deferred-audits, development)", "status": "done" },
+        { "id": "p5-windows", "title": "CLI binary verified running on Windows (doctor/init/config)", "status": "done" }
+      ]
+    }
+  ],
+  "testStatus": { "files": 12, "tests": 68, "passing": 68, "typecheck": "clean" },
+  "knownIssues": [
+    "Real Claude/Codex adapters implement a documented non-interactive contract and are exercised via mocked spawners; they are not validated against live paid CLIs in CI. CLI flags are isolated per adapter and overridable via env (CLAUDE_CLI/CODEX_CLI/*_ARGS).",
+    "Dashboard (apps/dashboard) is not yet implemented; the CLI + durable SQLite/JSON state + report files are the current UI.",
+    "Daemon supervisor resumes runs from the last durable state but is not yet a long-lived background service with IPC."
+  ]
+}

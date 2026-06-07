@@ -1,0 +1,83 @@
+import { describe, it, expect } from "vitest";
+import { createClaudeProvider } from "@agent-relay/provider-claude";
+import { createCodexProvider } from "@agent-relay/provider-codex";
+import { makeFakeChild, type SpawnFn } from "@agent-relay/provider-cli";
+import type { AgentExecutionRequest, AgentEvent } from "@agent-relay/protocol";
+
+function request(over: Partial<AgentExecutionRequest> = {}): AgentExecutionRequest {
+  return {
+    executionId: "exec_1",
+    runId: "run_1",
+    taskId: "task_1",
+    role: "IMPLEMENTER",
+    prompt: "do the thing",
+    systemPrompt: "you are an implementer",
+    workingDirectory: process.cwd(),
+    allowedCommands: [],
+    expectedOutput: "ImplementationResult",
+    timeoutMs: 5000,
+    ...over,
+  };
+}
+
+async function collect(it: AsyncIterable<AgentEvent>): Promise<AgentEvent[]> {
+  const out: AgentEvent[] = [];
+  for await (const e of it) out.push(e);
+  return out;
+}
+
+describe("CLI adapters (mocked process)", () => {
+  it("streams started -> completed and captures the raw JSON payload", async () => {
+    const payload = JSON.stringify({ taskId: "task_1", outcome: "completed", summary: "ok", recommendedNextAction: "review" });
+    const spawn: SpawnFn = () => makeFakeChild({ stdout: [payload], exitCode: 0 });
+    const provider = createClaudeProvider(spawn, { ANTHROPIC_API_KEY: "x" });
+    const events = await collect(provider.execute(request()));
+    expect(events[0]!.type).toBe("started");
+    const completed = events.find((e) => e.type === "completed");
+    expect(completed?.raw).toContain('"outcome":"completed"');
+  });
+
+  it("captures usage warnings from stderr without exposing secrets", async () => {
+    const spawn: SpawnFn = () =>
+      makeFakeChild({ stderr: ["WARNING: approaching your usage limit, resets at 2026-06-08"], stdout: ["{}"], exitCode: 0 });
+    const provider = createClaudeProvider(spawn, { ANTHROPIC_API_KEY: "x" });
+    const events = await collect(provider.execute(request()));
+    const usage = events.find((e) => e.type === "usage_warning");
+    expect(usage?.usage?.status).toBe("CONSTRAINED");
+    expect(usage?.usage?.source).toBe("cli_warning");
+  });
+
+  it("classifies rate-limit failures from Codex", async () => {
+    const spawn: SpawnFn = () => makeFakeChild({ stderr: ["Error: 429 too many requests"], exitCode: 1 });
+    const provider = createCodexProvider(spawn, { OPENAI_API_KEY: "x" });
+    const events = await collect(provider.execute(request()));
+    const err = events.find((e) => e.type === "error");
+    expect(err?.errorCategory).toBe("provider_rate_limit");
+  });
+
+  it("reports health as unauthenticated when no auth env is present", async () => {
+    const spawn: SpawnFn = () => makeFakeChild({ stdout: ["1.2.3"], exitCode: 0 });
+    const provider = createCodexProvider(spawn, {}); // no OPENAI_API_KEY
+    const health = await provider.healthCheck();
+    expect(health.status).toBe("unauthenticated");
+    expect(health.authenticated).toBe(false);
+    expect(health.version).toBe("1.2.3");
+  });
+
+  it("reports missing when the executable cannot be found", async () => {
+    const spawn: SpawnFn = () => makeFakeChild({ error: new Error("ENOENT"), exitCode: null });
+    const provider = createClaudeProvider(spawn, { ANTHROPIC_API_KEY: "x" });
+    const health = await provider.healthCheck();
+    expect(health.status).toBe("missing");
+  });
+
+  it("honors cancellation via AbortSignal", async () => {
+    const ac = new AbortController();
+    const spawn: SpawnFn = () => makeFakeChild({ stdout: ["{}"], exitCode: 0, delayMs: 50 });
+    const provider = createClaudeProvider(spawn, { ANTHROPIC_API_KEY: "x" });
+    const p = collect(provider.execute(request({ signal: ac.signal })));
+    ac.abort();
+    const events = await p;
+    expect(events.some((e) => e.type === "cancelled")).toBe(true);
+  });
+});
