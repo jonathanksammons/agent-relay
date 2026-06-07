@@ -36,6 +36,9 @@ importers:
       '@agent-relay/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@agent-relay/dashboard':
+        specifier: workspace:*
+        version: link:../dashboard
       '@agent-relay/git-manager':
         specifier: workspace:*
         version: link:../../packages/git-manager
@@ -90,6 +93,36 @@ importers:
       '@agent-relay/usage-manager':
         specifier: workspace:*
         version: link:../../packages/usage-manager
+
+  apps/dashboard:
+    dependencies:
+      '@agent-relay/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@agent-relay/git-manager':
+        specifier: workspace:*
+        version: link:../../packages/git-manager
+      '@agent-relay/persistence':
+        specifier: workspace:*
+        version: link:../../packages/persistence
+      '@agent-relay/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@agent-relay/provider-claude':
+        specifier: workspace:*
+        version: link:../../packages/provider-claude
+      '@agent-relay/provider-codex':
+        specifier: workspace:*
+        version: link:../../packages/provider-codex
+      '@agent-relay/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      '@agent-relay/usage-manager':
+        specifier: workspace:*
+        version: link:../../packages/usage-manager
+      yaml:
+        specifier: ^2.6.1
+        version: 2.9.0
 
   packages/context-manager:
     dependencies:

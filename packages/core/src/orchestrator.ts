@@ -199,7 +199,15 @@ export class Orchestrator {
 
     try {
       if (run.state === "CREATED") await this.analyze(runId);
-      if (this.rc.get(runId).state === "ANALYZING") await this.plan(runId);
+      if (this.rc.get(runId).state === "ANALYZING") {
+        if (this.deps.store.listCriteria(runId).length === 0) {
+          await this.performGoalAnalysis(runId);
+        }
+        await this.plan(runId);
+      }
+      if (this.rc.get(runId).state === "PLANNING" && this.deps.store.listTasks(runId).length === 0) {
+        await this.performPlanning(runId);
+      }
       await this.workTasks(runId);
       await this.finalize(runId);
     } catch (e) {
@@ -216,6 +224,12 @@ export class Orchestrator {
     const run = this.rc.get(runId);
     const agent = this.pick("PLANNER", "medium");
     this.rc.transition(runId, "ANALYZING", { reason: "analyzing goal", activeAgent: agent, activeRole: "PLANNER" });
+    await this.performGoalAnalysis(runId);
+  }
+
+  private async performGoalAnalysis(runId: string): Promise<void> {
+    const run = this.rc.get(runId);
+    const agent = run.activeAgent ?? this.pick("PLANNER", "medium");
     const prompt = `Analyze this development goal and produce a GoalAnalysis JSON.\n\nGOAL:\n${run.goal}`;
     const res = await this.invoke<GoalAnalysis>("PLANNER", agent, "GoalAnalysis", runId, null, prompt);
     if (!res.ok || !res.value) {
@@ -229,6 +243,12 @@ export class Orchestrator {
     const run = this.rc.get(runId);
     const agent = this.pick("PLANNER", "medium");
     this.rc.transition(runId, "PLANNING", { reason: "planning task board", activeAgent: agent, activeRole: "PLANNER" });
+    await this.performPlanning(runId);
+  }
+
+  private async performPlanning(runId: string): Promise<void> {
+    const run = this.rc.get(runId);
+    const agent = run.activeAgent ?? this.pick("PLANNER", "medium");
     const criteria = this.deps.store.listCriteria(runId);
     const prompt =
       `Create a dependency-aware TaskBoard JSON for this goal.\n\nGOAL:\n${run.goal}\n\n` +

@@ -67,6 +67,21 @@ Other commands: `status`, `providers`, `usage`, `config`, `audit`. Run with no a
 
 > Tip: after `pnpm install` you can also use the linked `agent-relay` bin directly.
 
+## Local dashboard
+
+```bash
+node apps/cli/bin/agent-relay.mjs dashboard \
+  --repo "C:\Users\name\Documents\project" \
+  --port 4317
+```
+
+The dashboard provides repository and goal entry, run state, task board, acceptance
+criteria, provider usage labels, usage override controls, role-switch history,
+verification results, findings, deferred audit counts, pause/resume/cancel controls,
+and final report display. It reads the same SQLite state as the CLI.
+
+Run control commands are also available from the CLI: `pause`, `resume`, and `cancel`.
+
 ## Authentication expectations
 
 Agent Relay never reads or logs secret values. It only checks for the **presence** of

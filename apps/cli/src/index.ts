@@ -4,11 +4,12 @@ import { existsSync } from "node:fs";
 import { Store } from "@agent-relay/persistence";
 import { GitManager } from "@agent-relay/git-manager";
 import { UsageManager } from "@agent-relay/usage-manager";
-import { Orchestrator } from "@agent-relay/core";
+import { Orchestrator, RunController, isTerminal, canTransition } from "@agent-relay/core";
 import { createClaudeProvider } from "@agent-relay/provider-claude";
 import { createCodexProvider } from "@agent-relay/provider-codex";
 import type { AgentProvider, AgentId } from "@agent-relay/protocol";
 import { createLogger } from "@agent-relay/shared";
+import { startDashboard } from "@agent-relay/dashboard";
 import { loadConfig, writeDefaultConfig } from "./config-io.js";
 import { runDoctor } from "./doctor.js";
 
@@ -22,6 +23,10 @@ Commands:
   start     --repo <path> --goal-file <f> Run an orchestration to completion
             --repo <path> --goal "<text>"
   status    --repo <path> [--run <id>]    Show run state, tasks, findings
+  pause     --repo <path> [--run <id>]     Pause a non-terminal run
+  resume    --repo <path> [--run <id>]     Resume a paused run
+  cancel    --repo <path> [--run <id>]     Cancel a non-terminal run
+  dashboard --repo <path> [--port <n>]     Start the local web dashboard
   providers                               Show provider health
   usage     --repo <path>                 Show current usage estimates (labeled)
   config    --repo <path>                 Print effective configuration
@@ -38,8 +43,37 @@ function arg(argv: string[], name: string): string | undefined {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
+function intArg(argv: string[], name: string, fallback: number): number {
+  const v = arg(argv, name);
+  if (!v) return fallback;
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
 function dbPath(repoPath: string): string {
   return join(repoPath, ".agent-relay", "state.sqlite");
+}
+
+function latestRun(store: Store, runId?: string): ReturnType<Store["getRun"]> {
+  if (runId) return store.getRun(runId);
+  return store.listRuns(1)[0];
+}
+
+async function resumeRun(repoPath: string, store: Store, runId: string): Promise<void> {
+  const config = await loadConfig(repoPath);
+  const usage = new UsageManager(config.usage.thresholds as never);
+  usage.setManualMode("claude", config.usage.claude.mode);
+  usage.setManualMode("codex", config.usage.codex.mode);
+  const orch = new Orchestrator({
+    store,
+    providers: buildProviders(),
+    usage,
+    git: new GitManager(repoPath),
+    config,
+    repoPath,
+    logger: createLogger({ level: "info", write: (l) => process.stdout.write(l + "\n") }),
+  });
+  await orch.run(runId);
 }
 
 function buildProviders(): Map<AgentId, AgentProvider> {
@@ -103,6 +137,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return 0;
     }
 
+    case "dashboard": {
+      const port = intArg(argv, "port", 4317);
+      const handle = await startDashboard({ repoPath, port });
+      console.log(`Agent Relay dashboard: ${handle.url}`);
+      await new Promise<void>(() => undefined);
+      return 0;
+    }
+
     case "config": {
       const cfg = await loadConfig(repoPath);
       console.log(JSON.stringify(cfg, null, 2));
@@ -130,6 +172,111 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
       store.close();
       return 0;
+    }
+
+    case "pause": {
+      if (!existsSync(dbPath(repoPath))) {
+        console.error("No Agent Relay database found for this repository.");
+        return 1;
+      }
+      const store = Store.open(dbPath(repoPath));
+      try {
+        const run = latestRun(store, arg(argv, "run"));
+        if (!run) {
+          console.error("Run not found.");
+          return 1;
+        }
+        if (run.state === "PAUSED") {
+          console.log(`Run ${run.id} is already paused.`);
+          return 0;
+        }
+        if (isTerminal(run.state)) {
+          console.error(`Run ${run.id} is terminal (${run.state}) and cannot be paused.`);
+          return 1;
+        }
+        new RunController(store).transition(run.id, "PAUSED", {
+          reason: "paused by operator",
+          activeAgent: run.activeAgent,
+          activeRole: run.activeRole,
+          taskId: run.currentTaskId,
+        });
+        console.log(`Paused run ${run.id}.`);
+        return 0;
+      } finally {
+        store.close();
+      }
+    }
+
+    case "cancel": {
+      if (!existsSync(dbPath(repoPath))) {
+        console.error("No Agent Relay database found for this repository.");
+        return 1;
+      }
+      const store = Store.open(dbPath(repoPath));
+      try {
+        const run = latestRun(store, arg(argv, "run"));
+        if (!run) {
+          console.error("Run not found.");
+          return 1;
+        }
+        if (run.state === "CANCELLED") {
+          console.log(`Run ${run.id} is already cancelled.`);
+          return 0;
+        }
+        if (isTerminal(run.state)) {
+          console.error(`Run ${run.id} is terminal (${run.state}) and cannot be cancelled.`);
+          return 1;
+        }
+        new RunController(store).transition(run.id, "CANCELLED", {
+          reason: "cancelled by operator",
+          activeAgent: run.activeAgent,
+          activeRole: run.activeRole,
+          taskId: run.currentTaskId,
+        });
+        console.log(`Cancelled run ${run.id}.`);
+        return 0;
+      } finally {
+        store.close();
+      }
+    }
+
+    case "resume": {
+      if (!existsSync(dbPath(repoPath))) {
+        console.error("No Agent Relay database found for this repository.");
+        return 1;
+      }
+      const store = Store.open(dbPath(repoPath));
+      try {
+        const run = latestRun(store, arg(argv, "run"));
+        if (!run) {
+          console.error("Run not found.");
+          return 1;
+        }
+        if (isTerminal(run.state)) {
+          console.error(`Run ${run.id} is terminal (${run.state}) and cannot be resumed.`);
+          return 1;
+        }
+        if (run.state === "PAUSED") {
+          const pauseTransition = [...store.listTransitions(run.id)].reverse().find((t) => t.nextState === "PAUSED");
+          const target = pauseTransition?.priorState && canTransition("PAUSED", pauseTransition.priorState)
+            ? pauseTransition.priorState
+            : run.currentTaskId
+              ? "IMPLEMENTING"
+              : "CREATED";
+          new RunController(store).transition(run.id, target, {
+            reason: "resumed by operator",
+            activeAgent: run.activeAgent,
+            activeRole: run.activeRole,
+            taskId: run.currentTaskId,
+          });
+        }
+        await resumeRun(repoPath, store, run.id);
+        const final = store.getRun(run.id)!;
+        console.log(`Run ${run.id} state: ${final.state}`);
+        return final.state.startsWith("COMPLETED") || final.state === "PAUSED" || final.state === "BLOCKED" ? 0 : 1;
+      } finally {
+        store.close();
+      }
     }
 
     case "audit": {

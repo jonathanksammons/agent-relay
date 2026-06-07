@@ -43,6 +43,33 @@ export interface TransitionRecord {
   createdAt: string;
 }
 
+export interface VerificationResultRecord {
+  id: string;
+  runId: string;
+  taskId: string | null;
+  verifierId: string;
+  command: string;
+  exitCode: number | null;
+  status: string;
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  stdoutSummary: string;
+  stderrSummary: string;
+  fullLogPath: string | null;
+  failureSignature: string | null;
+}
+
+export interface AgentEventRecord {
+  id: string;
+  executionId: string;
+  runId: string;
+  type: string;
+  message: string | null;
+  data: unknown;
+  createdAt: string;
+}
+
 /**
  * The durable store. SQLite is authoritative for runtime state (spec §6).
  * Repositories are intentionally explicit rather than an ORM for auditability.
@@ -114,6 +141,14 @@ export class Store {
   listResumableRuns(): RunRecord[] {
     const rows = this.db.all<Record<string, unknown>>(
       `SELECT * FROM runs WHERE state NOT IN ('COMPLETED','COMPLETED_WITH_DEFERRED_AUDIT','FAILED','CANCELLED')`,
+    );
+    return rows.map((r) => this.mapRun(r));
+  }
+
+  listRuns(limit = 25): RunRecord[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      "SELECT * FROM runs ORDER BY updated_at DESC, created_at DESC LIMIT ?",
+      [limit],
     );
     return rows.map((r) => this.mapRun(r));
   }
@@ -387,6 +422,22 @@ export class Store {
     return id;
   }
 
+  listEvents(runId: string, limit = 50): AgentEventRecord[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      "SELECT * FROM agent_events WHERE run_id=? ORDER BY created_at DESC, id DESC LIMIT ?",
+      [runId, limit],
+    );
+    return rows.map((r) => ({
+      id: r.id as string,
+      executionId: r.execution_id as string,
+      runId: r.run_id as string,
+      type: r.type as string,
+      message: (r.message as string) ?? null,
+      data: r.data_json ? JSON.parse(r.data_json as string) : null,
+      createdAt: r.created_at as string,
+    }));
+  }
+
   /** Size-capped raw payload storage, kept separate from normalized events. */
   storeRawPayload(executionId: string, payload: string, maxBytes = 1_000_000): string {
     const capped = payload.length > maxBytes ? payload.slice(0, maxBytes) : payload;
@@ -490,6 +541,27 @@ export class Store {
     }));
   }
 
+  listFindings(runId: string, limit = 100): Array<ReviewFinding & { resolved: boolean }> {
+    const rows = this.db.all<Record<string, unknown>>(
+      "SELECT * FROM review_findings WHERE run_id=? ORDER BY created_at DESC, id DESC LIMIT ?",
+      [runId, limit],
+    );
+    return rows.map((r) => ({
+      findingId: r.id as string,
+      taskId: r.task_id as string,
+      severity: r.severity as ReviewFinding["severity"],
+      category: r.category as string,
+      file: r.file as string,
+      lineOrSymbol: (r.line_or_symbol as string) ?? undefined,
+      problem: r.problem as string,
+      evidence: r.evidence as string,
+      requiredChange: r.required_change as string,
+      verificationMethod: r.verification_method as string,
+      blocking: Boolean(r.blocking),
+      resolved: Boolean(r.resolved),
+    }));
+  }
+
   // ---- verification results ----
   recordVerification(
     runId: string,
@@ -529,6 +601,29 @@ export class Store {
         [runId, signature],
       )?.c ?? 0
     );
+  }
+
+  listVerificationResults(runId: string, limit = 50): VerificationResultRecord[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      "SELECT * FROM verification_results WHERE run_id=? ORDER BY completed_at DESC, id DESC LIMIT ?",
+      [runId, limit],
+    );
+    return rows.map((r) => ({
+      id: r.id as string,
+      runId: r.run_id as string,
+      taskId: (r.task_id as string) ?? null,
+      verifierId: r.verifier_id as string,
+      command: r.command as string,
+      exitCode: (r.exit_code as number) ?? null,
+      status: r.status as string,
+      startedAt: r.started_at as string,
+      completedAt: r.completed_at as string,
+      durationMs: r.duration_ms as number,
+      stdoutSummary: r.stdout_summary as string,
+      stderrSummary: r.stderr_summary as string,
+      fullLogPath: (r.full_log_path as string) ?? null,
+      failureSignature: (r.failure_signature as string) ?? null,
+    }));
   }
 
   // ---- role transfers ----

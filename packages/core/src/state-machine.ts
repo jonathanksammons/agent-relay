@@ -50,6 +50,7 @@ const TABLE: Record<RunState, ReadonlySet<RunState>> = {
   // Recoverable holding states.
   BLOCKED: new Set(["PLANNING", "IMPLEMENTING", "SWITCHING_AGENT"]),
   PAUSED: new Set([
+    "CREATED",
     "ANALYZING",
     "PLANNING",
     "IMPLEMENTING",
@@ -58,6 +59,7 @@ const TABLE: Record<RunState, ReadonlySet<RunState>> = {
     "REPAIRING",
     "SWITCHING_AGENT",
     "FINAL_VERIFYING",
+    "BLOCKED",
   ]),
   // Terminal.
   COMPLETED: new Set(),

@@ -4,6 +4,10 @@ dist/
 .agent-relay/
 *.sqlite
 *.sqlite-*
+*.pid
 .DS_Store
 coverage/
 *.log
+validation-reports/
+diagnostics/
+daemon-state/

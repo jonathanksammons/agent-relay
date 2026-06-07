@@ -1,12 +1,12 @@
 {
   "project": "agent-relay",
   "schemaVersion": 1,
-  "updatedAt": "2026-06-06",
+  "updatedAt": "2026-06-07",
   "phases": [
     {
       "id": "phase-1",
       "name": "Foundation: monorepo, protocol, persistence, state machine, fake provider, verifier, git manager, tests",
-      "status": "in_progress",
+      "status": "done",
       "tasks": [
         { "id": "p1-monorepo", "title": "pnpm workspace + tsconfig + vitest scaffolding", "status": "done" },
         { "id": "p1-shared", "title": "shared: ids, time, logging, secret redaction, errors", "status": "done" },
@@ -22,7 +22,7 @@
     {
       "id": "phase-2",
       "name": "Real provider adapters + doctor + structured execution + cancel/timeout",
-      "status": "in_progress",
+      "status": "done",
       "tasks": [
         { "id": "p2-doctor", "title": "doctor command (env/tooling/migration checks)", "status": "done" },
         { "id": "p2-cli-base", "title": "shared CLI provider base + injectable spawner", "status": "done" },
@@ -33,12 +33,12 @@
     {
       "id": "phase-3",
       "name": "Usage manager, dynamic routing, role reversal, context compaction, failure signatures",
-      "status": "in_progress",
+      "status": "done",
       "tasks": [
         { "id": "p3-usage", "title": "usage-manager: multi-source usage state + thresholds", "status": "done" },
         { "id": "p3-routing", "title": "scheduler: usage-aware role scoring + reversal decisions", "status": "done" },
         { "id": "p3-context", "title": "context-manager: compact task context bundle + limits", "status": "done" },
-        { "id": "p3-handoff", "title": "role-transfer handoff generation", "status": "partial" }
+        { "id": "p3-handoff", "title": "role-transfer handoff generation", "status": "done" }
       ]
     },
     {
@@ -46,9 +46,9 @@
       "name": "CLI + dashboard + run control + audit",
       "status": "in_progress",
       "tasks": [
-        { "id": "p4-cli", "title": "CLI command surface (init/doctor/start/status/providers/usage/config/audit)", "status": "done" },
+        { "id": "p4-cli", "title": "CLI command surface (init/doctor/start/status/pause/resume/cancel/providers/usage/config/audit/dashboard)", "status": "done" },
         { "id": "p4-daemon", "title": "daemon supervisor that resumes non-terminal runs", "status": "partial" },
-        { "id": "p4-dashboard", "title": "local web dashboard", "status": "not_started" }
+        { "id": "p4-dashboard", "title": "local web dashboard", "status": "done" }
       ]
     },
     {
@@ -62,10 +62,10 @@
       ]
     }
   ],
-  "testStatus": { "files": 12, "tests": 68, "passing": 68, "typecheck": "clean" },
+  "testStatus": { "files": 13, "tests": 70, "passing": 70, "typecheck": "clean" },
   "knownIssues": [
     "Real Claude/Codex adapters implement a documented non-interactive contract and are exercised via mocked spawners; they are not validated against live paid CLIs in CI. CLI flags are isolated per adapter and overridable via env (CLAUDE_CLI/CODEX_CLI/*_ARGS).",
-    "Dashboard (apps/dashboard) is not yet implemented; the CLI + durable SQLite/JSON state + report files are the current UI.",
+    "Dashboard is a lightweight local HTTP/HTML UI, not a packaged desktop shell or large front-end application.",
     "Daemon supervisor resumes runs from the last durable state but is not yet a long-lived background service with IPC."
   ]
 }

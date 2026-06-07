@@ -26,6 +26,8 @@ pnpm test:watch
   git (dirty tree/branch/checkpoint/restore/stash), context manager (protected sections), CLI
   adapters (stream/usage/error-class/health/cancel), and a full fake-provider **end-to-end** run
   (plan → fail → reverse roles → repair → review → complete with deferred audit).
+- Dashboard tests verify that the local web UI snapshot reads real persisted run,
+  task, criterion, usage, verification, finding, transfer, and audit state from SQLite.
 
 ## Adding a verifier kind or provider
 

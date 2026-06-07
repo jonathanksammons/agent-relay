@@ -31,7 +31,8 @@
       "@agent-relay/provider-fake": ["packages/provider-fake/src/index.ts"],
       "@agent-relay/provider-cli": ["packages/provider-cli/src/index.ts"],
       "@agent-relay/provider-claude": ["packages/provider-claude/src/index.ts"],
-      "@agent-relay/provider-codex": ["packages/provider-codex/src/index.ts"]
+      "@agent-relay/provider-codex": ["packages/provider-codex/src/index.ts"],
+      "@agent-relay/dashboard": ["apps/dashboard/src/index.ts"]
     }
   }
 }

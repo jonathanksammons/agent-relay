@@ -1,0 +1,18 @@
+{
+  "name": "@agent-relay/dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "@agent-relay/core": "workspace:*",
+    "@agent-relay/git-manager": "workspace:*",
+    "@agent-relay/persistence": "workspace:*",
+    "@agent-relay/provider-claude": "workspace:*",
+    "@agent-relay/provider-codex": "workspace:*",
+    "@agent-relay/protocol": "workspace:*",
+    "@agent-relay/shared": "workspace:*",
+    "@agent-relay/usage-manager": "workspace:*",
+    "yaml": "^2.6.1"
+  }
+}
