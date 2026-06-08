@@ -3,6 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateProviders } from "../src/validate-providers.js";
+import { activePersistedCooldown } from "@agent-relay/usage-manager";
 import { FakeProvider, type FakeResponse } from "@agent-relay/provider-fake";
 import type { AgentExecutionRequest, AgentId, AgentProvider } from "@agent-relay/protocol";
 
@@ -47,12 +48,14 @@ describe("provider validation command", () => {
 
   it("#10 strict both-provider validation stays PARTIAL when the reviewer is rate-limited", async () => {
     const reportRoot = await mkdtemp(join(tmpdir(), "ar-strict-"));
+    const cooldownPath = join(reportRoot, "provider-cooldowns.json");
     const { report } = await validateProviders({
       mode: "live",
       provider: "both",
       keepTemp: false,
       verbose: true,
       reportRoot,
+      cooldownPath,
       requireBoth: true, // strict
       makeProvider: (id) => makeFixtureProvider(id, id === "claude" ? "implement" : "rate_limit"),
     });
@@ -62,6 +65,7 @@ describe("provider validation command", () => {
     expect(live.reviewIndependence).toBe("independent_attempted_failed");
     // Strict mode must NOT silently convert to same-provider review.
     expect(live.bothProviderHandoff).toBe("review_failed_after_handoff");
+    expect(activePersistedCooldown(cooldownPath, "codex")).toBeTruthy();
   });
 
   it("#11 resilient both-provider validation completes via same-provider fallback", async () => {
@@ -92,6 +96,34 @@ describe("provider validation command", () => {
       requireBoth: true,
       isOnCooldown: (id) => (id === "codex" ? { availableAt: new Date(Date.now() + 3_600_000).toISOString(), resetAt: new Date(Date.now() + 3_600_000).toISOString() } : null),
       makeProvider: (id) => makeFixtureProvider(id, "implement"),
+    });
+    const live = report.live as Record<string, unknown>;
+    expect(live.overall).toBe("pending_provider_availability");
+    expect(JSON.stringify(live.attempts)).toContain("skipped_provider_unavailable");
+  });
+
+  it("strict mode uses persisted cooldown after a prior rate-limit failure", async () => {
+    const reportRoot = await mkdtemp(join(tmpdir(), "ar-strict-cooldown-"));
+    const cooldownPath = join(reportRoot, "provider-cooldowns.json");
+    await validateProviders({
+      mode: "live",
+      provider: "both",
+      keepTemp: false,
+      verbose: true,
+      reportRoot,
+      cooldownPath,
+      requireBoth: true,
+      makeProvider: (id) => makeFixtureProvider(id, id === "claude" ? "implement" : "rate_limit"),
+    });
+    const { report } = await validateProviders({
+      mode: "live",
+      provider: "both",
+      keepTemp: false,
+      verbose: true,
+      reportRoot,
+      cooldownPath,
+      requireBoth: true,
+      makeProvider: (id) => makeFixtureProvider(id, "approve"),
     });
     const live = report.live as Record<string, unknown>;
     expect(live.overall).toBe("pending_provider_availability");

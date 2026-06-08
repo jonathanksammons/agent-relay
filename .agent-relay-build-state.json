@@ -77,7 +77,7 @@
       ]
     }
   ],
-  "testStatus": { "files": 17, "tests": 93, "passing": 93, "typecheck": "clean" },
+  "testStatus": { "files": 17, "tests": 94, "passing": 94, "typecheck": "clean" },
   "knownIssues": [
     "Real Claude/Codex adapters implement a documented non-interactive contract, are exercised via mocked spawners, and can be validated with opt-in dry-run/live provider validation. Provider readiness supports persisted CLI sessions through explicit cached probes; live validation is not part of CI and can fail honestly when provider quota is unavailable. CLI flags are isolated per adapter and overridable via env (CLAUDE_CLI/CODEX_CLI/*_ARGS).",
     "Dashboard is a lightweight local HTTP/HTML UI, not a packaged desktop shell or large front-end application.",

@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { createClaudeProvider, claudeCliConfig } from "@agent-relay/provider-claude";
 import { createCodexProvider, codexCliConfig } from "@agent-relay/provider-codex";
 import { runAgent, buildSystemPrompt, isRecoverableProviderFailure } from "@agent-relay/core";
-import { activePersistedCooldown } from "@agent-relay/usage-manager";
+import { activePersistedCooldown, writePersistedCooldown } from "@agent-relay/usage-manager";
 import type { AgentExecutionRequest, AgentId, AgentProvider, ImplementationResult, ReviewResult, RoleTransfer } from "@agent-relay/protocol";
 import { RoleTransfer as RoleTransferSchema } from "@agent-relay/protocol";
 import { newId, nowIso, redactString } from "@agent-relay/shared";
@@ -93,6 +93,24 @@ function runFinalVerification(repoPath: string): Record<string, unknown> {
     stdout: test.stdout.slice(0, 1000),
     stderr: test.stderr.slice(0, 1000),
   };
+}
+
+function persistRecoverableCooldown(cooldownPath: string, attempt: Record<string, unknown>): void {
+  if (!isRecoverableProviderFailure(attempt.errorCategory as string | undefined)) return;
+  const provider = attempt.provider;
+  if (provider !== "claude" && provider !== "codex") return;
+  const usageSignals = Array.isArray(attempt.usageSignals) ? (attempt.usageSignals as Array<Record<string, unknown>>) : [];
+  const resetAt = usageSignals.find((s) => typeof s.resetAt === "string")?.resetAt as string | undefined;
+  const now = Date.now();
+  const resetMs = resetAt ? Date.parse(resetAt) : NaN;
+  const availableAt = Number.isFinite(resetMs) && resetMs > now ? new Date(resetMs).toISOString() : new Date(now + 60_000).toISOString();
+  writePersistedCooldown(cooldownPath, {
+    provider,
+    category: String(attempt.errorCategory),
+    resetAt: resetAt ?? null,
+    availableAt,
+    createdAt: new Date(now).toISOString(),
+  });
 }
 
 async function writeReport(root: string, report: unknown): Promise<string> {
@@ -315,6 +333,7 @@ export async function validateProviders(opts: ValidateProviderOptions): Promise<
           } else {
             const review = await liveReview(reviewer, repoPath, { make });
             (live.attempts as unknown[]).push(review);
+            persistRecoverableCooldown(cooldownPath, review);
             if (review.status === "passed") {
               live.finalVerification = runFinalVerification(repoPath);
               live.reviewIndependence = "independent";
